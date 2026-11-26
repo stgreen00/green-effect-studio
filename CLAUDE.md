@@ -9,6 +9,7 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - **Bump `VERSION`** (for example 1.2.0 → 1.2.1) on every change that should reach him. Without a bump, nothing updates.
 - The updater replaces app files but never touches: `config.json` (his settings), `.venv`, `.python`, `bin/`, `logs/` or `.env`.
 - New settings go in `config.default.json`. `studio.py` deep-merges his `config.json` over the defaults, so new keys get default values automatically. Never rename or remove a key without handling old configs.
+- Retired keys, ignored on purpose because old configs still hold the old defaults: `shorts.count_max` (replaced by `shorts_cap` + `minutes_per_short`) and `episode.max_height` (replaced by `captioned_max_height`). To change a default that users' old `config.json` files already contain, introduce a new key instead.
 - If `requirements.txt` changes, the updater runs `uv pip install -r requirements.txt`.
 - If `droplet.applescript` changes, the updater rebuilds the desktop app via `make_app.sh`.
 

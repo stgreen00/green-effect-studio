@@ -267,8 +267,16 @@ PLAN_SCHEMA = {
 }
 
 
+def shorts_target(cfg: dict, duration: float) -> int:
+    """About one short per N minutes of episode, between count_min and shorts_cap."""
+    s = cfg["shorts"]
+    want = round(duration / 60 / max(1.0, float(s.get("minutes_per_short", 3))))
+    return int(min(max(want, s.get("count_min", 5)), s.get("shorts_cap", 15)))
+
+
 def build_prompt(cfg: dict, sents: list[dict], duration: float) -> str:
     s = cfg["shorts"]
+    target = shorts_target(cfg, duration)
     lines = "\n".join(f"[{x['s']:.1f}-{x['e']:.1f}] {x['text']}" for x in sents)
     return f"""You are the producer of {cfg['show_name']}, a solo video podcast by {cfg['host']} ({cfg['tagline']}).
 Brand voice: casual and direct, like talking to a friend; short punchy lines. Money topics stay educational: never promise rates or returns.
@@ -277,7 +285,7 @@ Below is the full transcript of one episode ({duration / 60:.0f} minutes). Each 
 
 Do three jobs.
 
-1. SHORTS. Pick between {s['count_min']} and {s['count_max']} of the strongest standalone moments for vertical short-form video (YouTube Shorts, Instagram Reels, TikTok).
+1. SHORTS. Pick up to {target} (at least {min(s['count_min'], target)}) of the strongest standalone moments for vertical short-form video (YouTube Shorts, Instagram Reels, TikTok).
 Rules for every short:
 - {s['min_seconds']} to {s['max_seconds']} seconds long.
 - `start` = the start time of the sentence it opens on; `end` = the end time of the sentence it closes on (copy the numbers from the transcript).
@@ -452,7 +460,7 @@ def render_episode(src: Path, info: dict, clean: Path, words: list[dict], work: 
         return made
 
     # d) Captioned version with logo + call-to-action.
-    H = min(info["height"], e.get("max_height", 2160))
+    H = min(info["height"], e.get("captioned_max_height", 1080))
     H -= H % 2
     W = int(round(info["width"] * H / info["height"] / 2) * 2)
     c = e["captions"]
@@ -735,8 +743,10 @@ def main() -> None:
         log("━━ Step 5/5 · Shorts")
         sdir = out / "Shorts"
         sdir.mkdir(exist_ok=True)
+        for old in sdir.glob("[0-9][0-9] - *.mp4"):  # clear shorts from an earlier run
+            old.unlink()
         picks = sorted(data.get("shorts", []), key=lambda x: -int(x.get("score", 0)))
-        picks = [p for p in picks if float(p["start"]) < duration][: cfg["shorts"]["count_max"]]
+        picks = [p for p in picks if float(p["start"]) < duration][: shorts_target(cfg, duration)]
         for n, sh in enumerate(picks, 1):
             if render_short(n, sh, words, src, info, clean, work, sdir, cfg):
                 done_shorts.append(sh)

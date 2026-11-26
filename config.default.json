@@ -24,7 +24,7 @@
 
   "episode": {
     "make_captioned_version": true,
-    "max_height": 2160,
+    "captioned_max_height": 1080,
     "captions": {
       "font": "Montserrat SemiBold",
       "size_pct": 5.2,
@@ -46,7 +46,8 @@
 
   "shorts": {
     "count_min": 5,
-    "count_max": 10,
+    "shorts_cap": 15,
+    "minutes_per_short": 3,
     "min_seconds": 20,
     "max_seconds": 60,
     "tighten_pauses": true,

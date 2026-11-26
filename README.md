@@ -1,6 +1,6 @@
 # Green Effect Studio
 
-Drop in a podcast recording and get back a finished episode, captions, podcast audio, 5–10 shorts and show notes. Everything runs on your Mac. It's free and there's nothing to type.
+Drop in a podcast recording and get back a finished episode, captions, podcast audio, 5–15 shorts (about 1 per 3 minutes) and show notes. Everything runs on your Mac. It's free and there's nothing to type.
 
 ## Install (once, about 15 minutes)
 1. Unzip `GreenEffectStudio.zip`.
@@ -28,11 +28,11 @@ The first time, macOS may ask to allow notifications or file access. Click **All
 ## What you get
 | File | Use it for |
 |---|---|
-| `Full Episode (captions).mp4` | YouTube, with captions, logo and the mortgage call-to-action |
-| `Full Episode (no captions).mp4` | Your original video with the cleaned-up audio |
+| `Full Episode (captions).mp4` | YouTube, with captions, logo and the mortgage call-to-action (1080p) |
+| `Full Episode (no captions).mp4` | Your original video at full quality (4K if you recorded 4K) with the cleaned-up audio |
 | `Podcast Audio.mp3` | Apple Podcasts and Spotify |
 | `Captions.srt` | Upload to YouTube as closed captions |
-| `Shorts/` | 5–10 vertical clips, best first |
+| `Shorts/` | Vertical clips, about 1 per 3 minutes of episode (5–15), best first |
 | `Show Notes.md` | Titles, description, chapters, tags, a post caption for each short, and the transcript |
 
 ## Updates
