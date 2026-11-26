@@ -1,0 +1,41 @@
+# Green Effect Studio — notes for Claude
+
+Mac app for Stephen Green's solo video podcast, *The Green Effect* (Finance • Life • Business). It replaces Riverside: drop a recording on the desktop app and it produces a cleaned-up episode with captions, an MP3, an SRT, 5–10 vertical shorts and show notes. Everything runs on Stephen's Mac (Apple chip). Claude is used only to pick shorts and write show notes, through his Claude Code login on the Max plan, which keeps it free.
+
+The owner is not a developer. He doesn't use Terminal and prefers short, point-form answers with clear steps.
+
+## How changes reach his Mac
+- **Pushing to `main` is a release.** `update.sh` runs each time he drops a video. It compares `VERSION` on GitHub with his local copy and, if they differ, downloads `main` and installs it. Test before pushing to `main`. Use a branch for anything risky and tell him how to try it.
+- **Bump `VERSION`** (for example 1.2.0 → 1.2.1) on every change that should reach him. Without a bump, nothing updates.
+- The updater replaces app files but never touches: `config.json` (his settings), `.venv`, `.python`, `bin/`, `logs/` or `.env`.
+- New settings go in `config.default.json`. `studio.py` deep-merges his `config.json` over the defaults, so new keys get default values automatically. Never rename or remove a key without handling old configs.
+- If `requirements.txt` changes, the updater runs `uv pip install -r requirements.txt`.
+- If `droplet.applescript` changes, the updater rebuilds the desktop app via `make_app.sh`.
+
+## Hard rules
+- **macOS ships bash 3.2.** No bash 4+ features: no associative arrays, `${var,,}`, `mapfile` or `&>>`. Always write `${var}` when a variable is followed by non-ASCII text (`"${tool}…"`). `$tool…` broke the installer once.
+- **No Homebrew, no sudo and no typed Terminal commands for him.** ffmpeg and ffprobe are static Apple-chip builds in `~/GreenEffectStudio/bin`, downloaded by the installer from ffmpeg.martin-riedl.de. Python is a private uv-managed copy in `.venv`.
+- **The repo is public.** Never commit keys, tokens, client data, videos or his personal `config.json`.
+- Commit author: `Green Effect Studio <noreply@anthropic.com>`. Don't put his personal details in commits.
+
+## Layout
+| File | Role |
+|---|---|
+| `studio.py` | The pipeline: audio cleanup (arnndn + EQ + two-pass loudnorm to −16 LUFS) → mlx-whisper (or faster-whisper off-Mac) word timestamps → Claude plan (shorts, titles, chapters, corrections) → captioned episode + MP3 + SRT → face-tracked 9:16 shorts (YuNet) with pause trimming, hook and karaoke captions (ASS via libass). Caches steps in `<video> - Studio/.work`. |
+| `config.default.json` | Brand settings and defaults: lime `#a2e743`, yellow `#fdfd4f`, Anton and Montserrat, CTA "Text or call 519-500-1789". |
+| `Install.command` | Double-click installer: copies the app to `~/GreenEffectStudio`, downloads ffmpeg and uv, sets up Python, downloads the whisper model, builds the desktop app, checks Claude. |
+| `run.sh` | Run by the desktop app in the background: auto-update, then process each video, with notifications and an error dialog. |
+| `update.sh` | Self-updater (see above). |
+| `make_app.sh` / `droplet.applescript` | The drop-target app on the Desktop. |
+| `assets/` | Logo, OFL fonts, RNNoise model `sh.rnnn`, YuNet face model. |
+
+## Testing (Linux container)
+- Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.
+- Run `python3 studio.py VIDEO --preview 150` for a quick end-to-end check. Use `--shorts-only` or `--episode-only` to re-render one part.
+- Check the bash files with `bash -n` and make sure there are no `$var` + non-ASCII sequences.
+- The updater can be tested against a fake HOME. Keep its offline behaviour intact: no network means a silent no-op.
+
+## Related
+- Support page (installer, steps, troubleshooting, change history): https://claude.ai/artifact/G36zG5Sc6H5YHyAw6L3SQD. Update its Changes table when you ship.
+- Brand kit: https://claude.ai/artifact/EDYojzvfx22UWNdTDQz8f5
+- Original build chat: https://claude.ai/code/session_013rTcgLsKaUMt7QTNTJutyq
