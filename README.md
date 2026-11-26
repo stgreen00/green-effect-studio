@@ -1,0 +1,60 @@
+# Green Effect Studio
+
+Drop in a podcast recording and get back a finished episode, captions, podcast audio, 5–10 shorts and show notes. Everything runs on your Mac. It's free and there's nothing to type.
+
+## Install (once, about 15 minutes)
+1. Unzip `GreenEffectStudio.zip`.
+2. Open the `GreenEffectStudio` folder and **double-click `Install.command`**.
+3. If your Mac says it **"can't verify"** the file (normal for apps that don't come from the App Store):
+   1. Click **Done**.
+   2. Open  → **System Settings** → **Privacy & Security**.
+   3. Scroll down and click **Open Anyway** next to "Install.command".
+   4. Click **Open Anyway** again, and enter your Mac password if asked.
+4. Wait while it installs. A window shows progress, but you don't need to type anything.
+5. If it asks you to **sign in to Claude**:
+   1. Click the button. A Claude window opens.
+   2. Press **Return** to accept each choice.
+   3. Sign in on the web page that opens.
+   4. Close that window when it says you're signed in.
+
+## Every episode
+1. Record with **QuickTime** (File → New Movie Recording) or **OBS**, in 4K if your camera supports it.
+2. **Drag the video** onto **Green Effect Studio** on your Desktop, or double-click the app and pick the file.
+3. A notification appears at each step. Keep your Mac open and plugged in; it won't go to sleep while working.
+4. When it's done (about 5–10 minutes), a folder named **`<video name> - Studio`** opens next to your video.
+
+The first time, macOS may ask to allow notifications or file access. Click **Allow**.
+
+## What you get
+| File | Use it for |
+|---|---|
+| `Full Episode (captions).mp4` | YouTube, with captions, logo and the mortgage call-to-action |
+| `Full Episode (no captions).mp4` | Your original video with the cleaned-up audio |
+| `Podcast Audio.mp3` | Apple Podcasts and Spotify |
+| `Captions.srt` | Upload to YouTube as closed captions |
+| `Shorts/` | 5–10 vertical clips, best first |
+| `Show Notes.md` | Titles, description, chapters, tags, a post caption for each short, and the transcript |
+
+## Updates
+- **Updates install themselves.** Each time you drop a video, the app checks GitHub for a newer version, installs it and then runs your episode. When that happens you'll see a notification saying "Updated to version …".
+- **What stays untouched:** your settings (`config.json`), your Claude sign-in, your logs and your videos.
+- **If you're offline:** it skips the check and uses the version you have.
+- **Code:** https://github.com/stgreen00/green-effect-studio
+
+## If something goes wrong
+- A box will pop up. Click **Show Details** and send that file to Claude.
+- All logs are saved in `GreenEffectStudio/logs` in your home folder.
+
+## Change the look
+Open `config.json` in the `GreenEffectStudio` folder in your home folder with TextEdit. Your changes are kept through updates. New settings added by an update use their default values until you change them (the defaults live in `config.default.json`). You can change:
+- Caption colours and sizes
+- The number and length of shorts
+- The logo
+- The call-to-action text and phone number
+
+## New laptop
+1. Copy two things to iCloud or Google Drive:
+   - `GreenEffectStudio.zip`
+   - `GreenEffectStudio/config.json` from your home folder
+2. On the new Mac, double-click `Install.command`.
+3. Put your saved `config.json` back into the `GreenEffectStudio` folder in your home folder.

@@ -1,0 +1,75 @@
+{
+  "show_name": "The Green Effect Podcast",
+  "host": "Stephen Green",
+  "tagline": "Finance • Life • Business",
+  "vocabulary": "The Green Effect Podcast, Stephen Green, The Financial Collective, thefinancialcollective.ca, stephengreen.ca, Bank of Canada, CPI, mortgage, variable rate, fixed rate, basis points, Claude",
+
+  "audio": {
+    "target_lufs": -16,
+    "true_peak": -1.5,
+    "noise_reduction": true,
+    "mp3_bitrate": "160k"
+  },
+
+  "transcription": {
+    "mac_model": "mlx-community/whisper-large-v3-turbo",
+    "other_model": "small.en",
+    "language": "en"
+  },
+
+  "claude": {
+    "model": "claude-opus-5-5",
+    "effort": "high"
+  },
+
+  "episode": {
+    "make_captioned_version": true,
+    "max_height": 2160,
+    "captions": {
+      "font": "Montserrat SemiBold",
+      "size_pct": 5.2,
+      "text_color": "#ffffff",
+      "active_word_color": "#a2e743",
+      "box_color": "#000000",
+      "box_opacity": 0.75,
+      "max_chars": 34,
+      "bottom_margin_pct": 7
+    },
+    "logo": { "show": true, "height_pct": 17, "corner": "top_left" },
+    "cta": {
+      "show": true,
+      "line1": "MORTGAGE QUESTIONS?",
+      "line2": "Text or call 519-500-1789",
+      "highlight_color": "#fdfd4f"
+    }
+  },
+
+  "shorts": {
+    "count_min": 5,
+    "count_max": 10,
+    "min_seconds": 20,
+    "max_seconds": 60,
+    "tighten_pauses": true,
+    "max_pause_seconds": 0.45,
+    "captions": {
+      "font": "Montserrat Black",
+      "size": 86,
+      "uppercase": true,
+      "text_color": "#ffffff",
+      "active_word_color": "#a2e743",
+      "outline_color": "#000000",
+      "outline": 7,
+      "words_per_line": 3,
+      "position_from_bottom_pct": 30
+    },
+    "hook": {
+      "show": true,
+      "font": "Anton",
+      "size": 100,
+      "text_color": "#ffffff",
+      "highlight_color": "#fdfd4f",
+      "box_color": "#000000",
+      "top_margin_pct": 11
+    }
+  }
+}

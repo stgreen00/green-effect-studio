@@ -1,0 +1,4 @@
+mlx-whisper
+anthropic
+opencv-python-headless
+numpy

@@ -1,0 +1,10 @@
+.venv/
+.python/
+bin/
+logs/
+.env
+config.json
+config.backup.json
+__pycache__/
+*.pyc
+.DS_Store

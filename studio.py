@@ -1,0 +1,760 @@
+#!/usr/bin/env python3
+"""Green Effect Studio: drop in a podcast recording, get a finished episode + shorts.
+
+Usage:
+    studio.py VIDEO [--out FOLDER] [--episode-only | --shorts-only] [--replan] [--preview SECONDS]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+APP = Path(__file__).resolve().parent
+ASSETS = APP / "assets"
+FONTS = ASSETS / "fonts"
+MODELS = ASSETS / "models"
+_BIN = APP / "bin"
+FFMPEG = os.environ.get("GES_FFMPEG") or (str(_BIN / "ffmpeg") if (_BIN / "ffmpeg").exists() else "ffmpeg")
+FFPROBE = os.environ.get("GES_FFPROBE") or (str(_BIN / "ffprobe") if (_BIN / "ffprobe").exists() else "ffprobe")
+IS_MAC = platform.system() == "Darwin"
+
+
+# ───────────────────────── helpers ─────────────────────────
+
+def log(msg: str) -> None:
+    print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+    if msg.startswith("━━") and IS_MAC and os.environ.get("GES_NOTIFY"):
+        text = msg.strip("━ ").replace('"', "'")
+        subprocess.run(["osascript", "-e", f'display notification "{text}" with title "Green Effect Studio"'],
+                       capture_output=True)
+
+
+def ff(args: list, cwd: Path | None = None, capture: bool = False) -> str:
+    cmd = [FFMPEG, "-hide_banner", "-y"]
+    cmd += ["-loglevel", "info"] if capture else ["-loglevel", "error", "-stats"]
+    cmd += [str(a) for a in args]
+    r = subprocess.run(cmd, cwd=cwd, stderr=subprocess.PIPE if capture else None, text=True)
+    if r.returncode:
+        tail = (r.stderr or "")[-1500:] if capture else ""
+        raise SystemExit(f"\nffmpeg failed ({r.returncode}).\n{tail}\nCommand: {' '.join(cmd)[:800]}")
+    return r.stderr or ""
+
+
+def probe(path: Path) -> dict:
+    out = subprocess.run(
+        [FFPROBE, "-v", "error", "-show_entries",
+         "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate",
+         "-of", "json", str(path)],
+        capture_output=True, text=True, check=True).stdout
+    d = json.loads(out)
+    v = next((s for s in d["streams"] if s["codec_type"] == "video"), None)
+    if not v:
+        raise SystemExit("That file has no video track.")
+    if not any(s["codec_type"] == "audio" for s in d["streams"]):
+        raise SystemExit("That file has no audio track.")
+    num, den = (v.get("r_frame_rate") or "30/1").split("/")
+    return {"duration": float(d["format"]["duration"]), "width": int(v["width"]),
+            "height": int(v["height"]), "fps": float(num) / float(den or 1),
+            "vcodec": v.get("codec_name", "")}
+
+
+_ENCODERS: str | None = None
+
+
+def venc(height: int) -> list:
+    """Hardware H.264 on a Mac, x264 elsewhere."""
+    global _ENCODERS
+    if _ENCODERS is None:
+        _ENCODERS = subprocess.run([FFMPEG, "-hide_banner", "-encoders"],
+                                   capture_output=True, text=True).stdout
+    if IS_MAC and "h264_videotoolbox" in _ENCODERS:
+        rate = "40M" if height > 1440 else "14M" if height > 720 else "6M"
+        return ["-c:v", "h264_videotoolbox", "-b:v", rate, "-profile:v", "high", "-allow_sw", "1"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+
+
+def ass_color(hex_color: str, opacity: float = 1.0) -> str:
+    h = hex_color.lstrip("#")
+    alpha = round((1 - opacity) * 255)
+    return f"&H{alpha:02X}{h[4:6]}{h[2:4]}{h[0:2]}".upper().replace("&H", "&H")
+
+
+def ass_time(t: float) -> str:
+    t = max(0.0, t)
+    cs = int(round(t * 100))
+    h, cs = divmod(cs, 360000)
+    m, cs = divmod(cs, 6000)
+    s, cs = divmod(cs, 100)
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def srt_time(t: float) -> str:
+    ms = int(round(max(0.0, t) * 1000))
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def mmss(t: float) -> str:
+    t = int(t)
+    return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60:02d}:{t % 60:02d}"
+
+
+def ass_escape(text: str) -> str:
+    return text.replace("\\", "/").replace("{", "(").replace("}", ")")
+
+
+def safe_name(text: str, limit: int = 60) -> str:
+    text = re.sub(r"[^\w\s\-'&,!?]", "", text).strip()
+    return re.sub(r"\s+", " ", text)[:limit].strip() or "Short"
+
+
+# ───────────────────────── 1. audio ─────────────────────────
+
+def clean_audio(src: Path, work: Path, cfg: dict, limit: float | None) -> Path:
+    out = work / "clean.wav"
+    if out.exists():
+        log("Audio already cleaned — reusing.")
+        return out
+    a = cfg["audio"]
+    chain = ["highpass=f=70"]
+    if a.get("noise_reduction", True):
+        chain.append("arnndn=m=sh.rnnn:mix=0.85")          # speech-trained noise removal
+    chain += [
+        "equalizer=f=220:t=q:w=1.0:g=-2",                   # less boxy/muddy
+        "equalizer=f=3200:t=q:w=1.4:g=2",                   # presence / clarity
+        "treble=g=1.5:f=9000",                              # a little air
+        "deesser=i=0.3",
+        "acompressor=threshold=-20dB:ratio=3:attack=10:release=150:makeup=2",
+    ]
+    lim = ["-t", limit] if limit else []
+    target = f"I={a['target_lufs']}:TP={a['true_peak']}:LRA=11"
+    log("Cleaning audio (noise removal, EQ, compression) — measuring loudness…")
+    err = ff(lim + ["-i", src, "-vn", "-af", ",".join(chain + [f"loudnorm={target}:print_format=json"]),
+                    "-f", "null", "-"], cwd=MODELS, capture=True)
+    m = json.loads(err[err.rfind("{"): err.rfind("}") + 1])
+    norm = (f"loudnorm={target}:measured_I={m['input_i']}:measured_TP={m['input_tp']}"
+            f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}"
+            f":offset={m['target_offset']}:linear=true")
+    log(f"Loudness was {m['input_i']} LUFS → setting to {a['target_lufs']} LUFS.")
+    ff(lim + ["-i", src, "-vn", "-af", ",".join(chain + [norm]),
+              "-ar", 48000, "-ac", 2, "-c:a", "pcm_s16le", out], cwd=MODELS)
+    return out
+
+
+# ───────────────────────── 2. transcript ─────────────────────────
+
+def transcribe(clean: Path, work: Path, cfg: dict) -> list[dict]:
+    tj = work / "transcript.json"
+    if tj.exists():
+        log("Transcript already done — reusing.")
+        return json.loads(tj.read_text())["words"]
+    wav16 = work / "speech16k.wav"
+    ff(["-i", clean, "-ac", 1, "-ar", 16000, wav16])
+    t = cfg["transcription"]
+    words: list[dict] = []
+    try:
+        import mlx_whisper  # Apple Silicon
+        log(f"Transcribing on the Mac's GPU ({t['mac_model']})…")
+        res = mlx_whisper.transcribe(str(wav16), path_or_hf_repo=t["mac_model"], word_timestamps=True,
+                                     language=t["language"], initial_prompt=cfg["vocabulary"],
+                                     condition_on_previous_text=False, verbose=False)
+        for seg in res["segments"]:
+            for w in seg.get("words", []):
+                words.append({"w": w["word"].strip(), "s": float(w["start"]), "e": float(w["end"])})
+    except ImportError:
+        from faster_whisper import WhisperModel
+        log(f"Transcribing ({t['other_model']})…")
+        model = WhisperModel(t["other_model"], device="auto", compute_type="int8")
+        import wave
+        import numpy as np
+        with wave.open(str(wav16)) as wf:
+            pcm = np.frombuffer(wf.readframes(wf.getnframes()), np.int16).astype(np.float32) / 32768
+        segs, _ = model.transcribe(pcm, language=t["language"], word_timestamps=True,
+                                   vad_filter=True, initial_prompt=cfg["vocabulary"],
+                                   condition_on_previous_text=False)
+        for seg in segs:
+            for w in seg.words or []:
+                words.append({"w": w.word.strip(), "s": float(w.start), "e": float(w.end)})
+    words = [w for w in words if w["w"]]
+    for i, w in enumerate(words):  # keep times sane and in order
+        if i and w["s"] < words[i - 1]["e"]:
+            w["s"] = words[i - 1]["e"]
+        w["e"] = max(w["e"], w["s"] + 0.05)
+    wav16.unlink(missing_ok=True)
+    tj.write_text(json.dumps({"words": words}))
+    log(f"Transcript: {len(words)} words.")
+    return words
+
+
+def sentences(words: list[dict]) -> list[dict]:
+    out, cur = [], []
+    for i, w in enumerate(words):
+        cur.append(w)
+        nxt = words[i + 1] if i + 1 < len(words) else None
+        end = w["w"][-1:] in ".?!" or nxt is None or nxt["s"] - w["e"] > 1.2 or len(cur) > 45
+        if end:
+            out.append({"s": cur[0]["s"], "e": cur[-1]["e"], "text": " ".join(x["w"] for x in cur)})
+            cur = []
+    return out
+
+
+def apply_corrections(words: list[dict], fixes: list[dict]) -> list[dict]:
+    norm = lambda s: re.sub(r"[^\w.]", "", s.lower()).strip(".")
+    for fx in fixes or []:
+        wrong = [norm(x) for x in fx.get("wrong", "").split() if norm(x)]
+        right = fx.get("right", "").strip()
+        if not wrong or not right:
+            continue
+        n, i = len(wrong), 0
+        while i <= len(words) - n:
+            if [norm(words[i + k]["w"]) for k in range(n)] == wrong:
+                trail = re.search(r"[.,?!]+$", words[i + n - 1]["w"])
+                lead_cap = words[i]["w"][:1].isupper() and not right[:1].isupper() and not right[:1].isdigit()
+                text = (right[:1].upper() + right[1:]) if lead_cap else right
+                words[i] = {"w": text + (trail.group(0) if trail else ""), "s": words[i]["s"],
+                            "e": words[i + n - 1]["e"]}
+                del words[i + 1:i + n]
+            i += 1
+    return words
+
+
+# ───────────────────────── 3. plan with Claude ─────────────────────────
+
+PLAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "shorts": {"type": "array", "items": {
+            "type": "object",
+            "properties": {
+                "start": {"type": "number"}, "end": {"type": "number"},
+                "title": {"type": "string"}, "hook": {"type": "string"},
+                "highlight": {"type": "string"}, "caption": {"type": "string"},
+                "score": {"type": "integer"},
+            },
+            "required": ["start", "end", "title", "hook", "highlight", "caption", "score"],
+            "additionalProperties": False}},
+        "episode": {
+            "type": "object",
+            "properties": {
+                "titles": {"type": "array", "items": {"type": "string"}},
+                "description": {"type": "string"},
+                "chapters": {"type": "array", "items": {
+                    "type": "object",
+                    "properties": {"start": {"type": "number"}, "title": {"type": "string"}},
+                    "required": ["start", "title"], "additionalProperties": False}},
+                "tags": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["titles", "description", "chapters", "tags"],
+            "additionalProperties": False},
+        "corrections": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"wrong": {"type": "string"}, "right": {"type": "string"}},
+            "required": ["wrong", "right"], "additionalProperties": False}},
+    },
+    "required": ["shorts", "episode", "corrections"],
+    "additionalProperties": False,
+}
+
+
+def build_prompt(cfg: dict, sents: list[dict], duration: float) -> str:
+    s = cfg["shorts"]
+    lines = "\n".join(f"[{x['s']:.1f}-{x['e']:.1f}] {x['text']}" for x in sents)
+    return f"""You are the producer of {cfg['show_name']}, a solo video podcast by {cfg['host']} ({cfg['tagline']}).
+Brand voice: casual and direct, like talking to a friend; short punchy lines. Money topics stay educational: never promise rates or returns.
+
+Below is the full transcript of one episode ({duration / 60:.0f} minutes). Each line is one sentence, prefixed with [start-end] in seconds.
+
+Do three jobs.
+
+1. SHORTS. Pick between {s['count_min']} and {s['count_max']} of the strongest standalone moments for vertical short-form video (YouTube Shorts, Instagram Reels, TikTok).
+Rules for every short:
+- {s['min_seconds']} to {s['max_seconds']} seconds long.
+- `start` = the start time of the sentence it opens on; `end` = the end time of the sentence it closes on (copy the numbers from the transcript).
+- The first sentence must hook a scroller within 2 seconds. Skip warm-up lines like "so anyway" or "okay".
+- It must make complete sense to someone who never saw the episode, and end on a finished thought (a takeaway, punchline or strong opinion).
+- No overlaps between shorts. Prefer strong opinions, surprising numbers, clear advice, humour and quotable lines. Avoid intros, outros, housekeeping and anything that depends on what is on screen.
+For each short give: `title` (file name, max 8 words), `hook` (on-screen headline, ALL CAPS, max 6 words, true to what is said), `highlight` (the single most important word of the hook), `caption` (social post: 1-3 short lines in the brand voice, then 3-5 hashtags), `score` (1-10, how likely it is to perform). Order shorts best first.
+
+2. EPISODE. `titles`: 5 title options, max 70 characters each. `description`: two short paragraphs, then a line "In this episode:" followed by 4-6 bullet lines starting with "- ". `chapters`: 4-10 chapters, first at 0, each a start time in seconds (copy from the transcript) and a short title. `tags`: 10-15 keywords.
+
+3. CORRECTIONS. Speech-to-text gets names, brands and web addresses wrong. List only confident fixes as {{"wrong": exact words as they appear in the transcript, "right": correct spelling}}. Known correct spellings: {cfg['vocabulary']}.
+
+TRANSCRIPT
+{lines}
+"""
+
+
+def parse_json_loose(text: str) -> dict:
+    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+    return json.loads(text[text.find("{"): text.rfind("}") + 1])
+
+
+def find_claude_cli() -> str | None:
+    for c in [shutil.which("claude"), Path.home() / ".local/bin/claude", Path.home() / ".claude/local/claude",
+              "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]:
+        if c and Path(c).exists():
+            return str(c)
+    return None
+
+
+def ask_claude(prompt: str, cfg: dict, work: Path) -> dict:
+    c = cfg["claude"]
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        import anthropic
+        log(f"Asking Claude ({c['model']}) to pick shorts and write show notes…")
+        client = anthropic.Anthropic()
+        with client.messages.stream(
+            model=c["model"], max_tokens=32000,
+            output_config={"effort": c.get("effort", "high"),
+                           "format": {"type": "json_schema", "schema": PLAN_SCHEMA}},
+            messages=[{"role": "user", "content": prompt}],
+        ) as stream:
+            msg = stream.get_final_message()
+        if msg.stop_reason == "refusal":
+            raise SystemExit("Claude declined this transcript. Try again with --replan.")
+        if msg.stop_reason == "max_tokens":
+            raise SystemExit("Claude's answer was cut off. Try again with --replan.")
+        return json.loads(next(b.text for b in msg.content if b.type == "text"))
+    cli = find_claude_cli()
+    if cli:
+        log("Asking Claude (via your Claude Code login) to pick shorts and write show notes…")
+        full = (prompt + "\n\nDo not use any tools. Reply with ONLY one JSON object (no prose, no code fences) "
+                "that matches this JSON Schema:\n" + json.dumps(PLAN_SCHEMA))
+        r = subprocess.run([cli, "-p", "--output-format", "json"], input=full, capture_output=True,
+                           text=True, cwd=work, timeout=1800)
+        if r.returncode:
+            raise SystemExit(f"Claude Code failed: {r.stderr[-800:] or r.stdout[-800:]}")
+        return parse_json_loose(json.loads(r.stdout).get("result", ""))
+    raise SystemExit("No Claude access. Either sign in to Claude Code (`claude`), or put ANTHROPIC_API_KEY=... "
+                     f"in {APP / '.env'}.")
+
+
+def plan(words: list[dict], work: Path, cfg: dict, duration: float, replan: bool) -> dict:
+    pj = work / "plan.json"
+    if pj.exists() and not replan:
+        log("Shorts plan already made — reusing (use --replan for a fresh pick).")
+        return json.loads(pj.read_text())
+    data = ask_claude(build_prompt(cfg, sentences(words), duration), cfg, work)
+    pj.write_text(json.dumps(data, indent=2))
+    return data
+
+
+# ───────────────────────── captions ─────────────────────────
+
+def chunk_words(words: list[dict], max_chars: int, max_words: int = 99, max_dur: float = 4.0) -> list[list[dict]]:
+    chunks, cur = [], []
+    for w in words:
+        if cur:
+            text_len = len(" ".join(x["w"] for x in cur + [w]))
+            brk = (text_len > max_chars or len(cur) >= max_words or w["s"] - cur[-1]["e"] > 0.6
+                   or w["e"] - cur[0]["s"] > max_dur
+                   or cur[-1]["w"][-1:] in ".?!"
+                   or (cur[-1]["w"][-1:] in ",;:" and text_len > max_chars * 0.6))
+            if brk:
+                chunks.append(cur)
+                cur = []
+        cur.append(w)
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def chunk_windows(chunks: list[list[dict]]) -> list[tuple[float, float]]:
+    wins = []
+    for i, c in enumerate(chunks):
+        s, e = c[0]["s"], c[-1]["e"]
+        nxt = chunks[i + 1][0]["s"] if i + 1 < len(chunks) else e + 0.5
+        e = nxt if nxt - e < 0.7 else e + 0.35
+        wins.append((s, e))
+    return wins
+
+
+def karaoke_events(chunks, style, base_c, active_c, upper=False, pop=False) -> list[str]:
+    ev = []
+    for c, (cs, ce) in zip(chunks, chunk_windows(chunks)):
+        texts = [ass_escape(w["w"].upper() if upper else w["w"]) for w in c]
+        for i, w in enumerate(c):
+            t0 = cs if i == 0 else w["s"]
+            t1 = c[i + 1]["s"] if i + 1 < len(c) else ce
+            if t1 - t0 < 0.02:
+                continue
+            on = rf"{{\1c{active_c}" + (r"\fscx108\fscy108" if pop else "") + "}"
+            off = rf"{{\1c{base_c}" + (r"\fscx100\fscy100" if pop else "") + "}"
+            line = " ".join(on + t + off if k == i else t for k, t in enumerate(texts))
+            ev.append(f"Dialogue: 0,{ass_time(t0)},{ass_time(t1)},{style},,0,0,0,,{line}")
+    return ev
+
+
+def ass_file(w: int, h: int, styles: list[str], events: list[str], wrap: int) -> str:
+    fmt = ("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+           "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+           "Alignment, MarginL, MarginR, MarginV, Encoding")
+    return "\n".join([
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}", f"WrapStyle: {wrap}",
+        "ScaledBorderAndShadow: yes", "", "[V4+ Styles]", fmt, *styles, "", "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text", *events, ""])
+
+
+def style(name, font, size, primary, outline_c, back_c, border_style, outline, shadow, align, ml, mr, mv,
+          spacing=0) -> str:
+    return (f"Style: {name},{font},{size},{primary},{primary},{outline_c},{back_c},0,0,0,0,100,100,{spacing},0,"
+            f"{border_style},{outline},{shadow},{align},{ml},{mr},{mv},1")
+
+
+def write_srt(words: list[dict], path: Path) -> None:
+    chunks = chunk_words(words, 42, max_dur=5.0)
+    out = []
+    for n, (c, (s, e)) in enumerate(zip(chunks, chunk_windows(chunks)), 1):
+        out.append(f"{n}\n{srt_time(s)} --> {srt_time(e)}\n{' '.join(x['w'] for x in c)}\n")
+    path.write_text("\n".join(out))
+
+
+# ───────────────────────── 4. full episode ─────────────────────────
+
+def render_episode(src: Path, info: dict, clean: Path, words: list[dict], work: Path, out: Path,
+                   cfg: dict, limit: float | None, stem: str) -> list[Path]:
+    made = []
+    lim = ["-t", limit] if limit else []
+    e = cfg["episode"]
+
+    # a) Clean version: original picture untouched (no re-encode) + cleaned audio.
+    ext = ".mp4" if info["vcodec"] in ("h264", "hevc") else ".mov"
+    clean_vid = out / f"{stem} - Full Episode (no captions){ext}"
+    log("Full episode, no captions (original video + cleaned audio)…")
+    ff(lim + ["-i", src, "-i", clean, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+              "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", clean_vid])
+    made.append(clean_vid)
+
+    # b) Podcast audio for Apple/Spotify.
+    mp3 = out / f"{stem} - Podcast Audio.mp3"
+    ff(["-i", clean, "-c:a", "libmp3lame", "-b:a", cfg["audio"]["mp3_bitrate"],
+        "-metadata", f"artist={cfg['host']}", "-metadata", f"album={cfg['show_name']}",
+        "-metadata", f"title={stem}", mp3])
+    made.append(mp3)
+
+    # c) Captions file for YouTube.
+    srt = out / f"{stem} - Captions.srt"
+    write_srt(words, srt)
+    made.append(srt)
+
+    if not e.get("make_captioned_version", True):
+        return made
+
+    # d) Captioned version with logo + call-to-action.
+    H = min(info["height"], e.get("max_height", 2160))
+    H -= H % 2
+    W = int(round(info["width"] * H / info["height"] / 2) * 2)
+    c = e["captions"]
+    size = round(H * c["size_pct"] / 100)
+    styles = [style("Cap", c["font"], size, ass_color(c["text_color"]), ass_color(c["box_color"], c["box_opacity"]),
+                    ass_color(c["box_color"], c["box_opacity"]), 3, round(size * 0.28), 0, 2,
+                    round(W * 0.1), round(W * 0.1), round(H * c["bottom_margin_pct"] / 100))]
+    events = karaoke_events(chunk_words(words, c["max_chars"]), "Cap", ass_color(c["text_color"]),
+                            ass_color(c["active_word_color"]))
+    cta = e.get("cta", {})
+    end_t = limit or info["duration"]
+    if cta.get("show"):
+        cs = round(H * 0.032)
+        styles.append(style("CTA", "Montserrat ExtraBold", cs, ass_color("#ffffff"), ass_color("#000000"),
+                            ass_color("#000000"), 3, round(cs * 0.45), 0, 9, 0, round(W * 0.025),
+                            round(H * 0.035)))
+        events.insert(0, f"Dialogue: 1,{ass_time(0)},{ass_time(end_t)},CTA,,0,0,0,,"
+                         f"{ass_escape(cta['line1'])}\\N{{\\1c{ass_color(cta['highlight_color'])}}}"
+                         f"{ass_escape(cta['line2'])}")
+    (work / "episode.ass").write_text(ass_file(W, H, styles, events, wrap=2))
+
+    lg = e.get("logo", {})
+    inputs = lim + ["-i", src, "-i", clean]
+    vf = f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1[base];"
+    if lg.get("show") and (ASSETS / "logo.png").exists():
+        lh = round(H * lg["height_pct"] / 100)
+        pad = round(lh * 0.08)
+        m = round(H * 0.03)
+        inputs += ["-loop", 1, "-i", ASSETS / "logo.png"]
+        vf += (f"[2:v]scale=-2:{lh - 2 * pad},pad=iw+{2 * pad}:ih+{2 * pad}:{pad}:{pad}:color=black[lg];"
+               f"[base][lg]overlay={m}:{m}:shortest=1[ov];[ov]")
+    else:
+        vf += "[base]"
+    vf += "subtitles=episode.ass:fontsdir=fonts,format=yuv420p[v]"
+    cap_vid = out / f"{stem} - Full Episode (captions).mp4"
+    log(f"Full episode with captions, logo and call-to-action ({W}x{H}) — the longest step…")
+    ff(inputs + ["-filter_complex", vf, "-map", "[v]", "-map", "1:a:0", *venc(H),
+                 "-c:a", "aac", "-b:a", "192k", "-t", end_t, "-movflags", "+faststart", cap_vid], cwd=work)
+    made.insert(0, cap_vid)
+    return made
+
+
+# ───────────────────────── 5. shorts ─────────────────────────
+
+def face_x(src: Path, start: float, dur: float, W: int, H: int) -> float:
+    """Median horizontal position of the main face (0-1) across a clip."""
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return 0.5
+    sw = 640
+    sh = int(round(H * sw / W / 2) * 2)
+    raw = subprocess.run([FFMPEG, "-v", "error", "-ss", f"{start:.2f}", "-t", f"{dur:.2f}", "-i", str(src),
+                          "-vf", f"fps=1,scale={sw}:{sh}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+                         capture_output=True).stdout
+    fsize = sw * sh * 3
+    n = len(raw) // fsize
+    if not n:
+        return 0.5
+    frames = np.frombuffer(raw[: n * fsize], np.uint8).reshape(n, sh, sw, 3)
+    xs = []
+    try:
+        det = cv2.FaceDetectorYN.create(str(MODELS / "yunet.onnx"), "", (sw, sh), 0.7)
+        for f in frames:
+            _, faces = det.detect(np.ascontiguousarray(f))
+            if faces is not None and len(faces):
+                x, y, w, h = max(faces[:, :4].tolist(), key=lambda r: r[2] * r[3])
+                xs.append((x + w / 2) / sw)
+    except Exception as exc:  # never let face-finding stop a render
+        log(f"  (face finder unavailable: {exc}; centring)")
+    return statistics.median(xs) if xs else 0.5
+
+
+def snap_clip(words: list[dict], start: float, end: float) -> tuple[int, int] | None:
+    i = next((k for k, w in enumerate(words) if w["s"] >= start - 0.3), None)
+    j = max((k for k, w in enumerate(words) if w["e"] <= end + 0.3), default=None)
+    if i is None or j is None or j <= i:
+        return None
+    return i, j
+
+
+def keep_segments(words: list[dict], i: int, j: int, s0: float, s1: float, tighten: bool, max_pause: float):
+    if not tighten:
+        return [(s0, s1)]
+    segs, cur = [], s0
+    for k in range(i, j):
+        gap = words[k + 1]["s"] - words[k]["e"]
+        if gap > max_pause:
+            segs.append((cur, words[k]["e"] + 0.12))
+            cur = words[k + 1]["s"] - 0.10
+    segs.append((cur, s1))
+    return segs
+
+
+def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, clean: Path, work: Path,
+                 outdir: Path, cfg: dict) -> Path | None:
+    s = cfg["shorts"]
+    snapped = snap_clip(words, float(sh["start"]), float(sh["end"]))
+    if not snapped:
+        log(f"  Short {n}: couldn't line up with the transcript — skipped.")
+        return None
+    i, j = snapped
+    s0 = max(0.0, words[i]["s"] - 0.12)
+    s1 = min(info["duration"], words[j]["e"] + 0.35)
+    if j + 1 < len(words):
+        s1 = min(s1, words[j + 1]["s"] - 0.02)
+    segs = keep_segments(words, i, j, s0, s1, s.get("tighten_pauses", True), s.get("max_pause_seconds", 0.45))
+
+    # Re-time words onto the tightened timeline.
+    clip_words, off = [], 0.0
+    for a, b in segs:
+        for w in words[i:j + 1]:
+            if a - 0.01 <= w["s"] < b:
+                clip_words.append({"w": w["w"], "s": off + w["s"] - a, "e": off + min(w["e"], b) - a})
+        off += b - a
+    total = off
+
+    # 9:16 crop, centred on the face.
+    W, H = info["width"], info["height"]
+    if W / H > 9 / 16:
+        ch = H - H % 2
+        cw = int(ch * 9 / 16) // 2 * 2
+        cx = face_x(src, s0, s1 - s0, W, H)
+        x = int(min(max(cx * W - cw / 2, 0), W - cw)) // 2 * 2
+        crop = f"crop={cw}:{ch}:{x}:0"
+    else:
+        cw = W - W % 2
+        ch = int(cw * 16 / 9) // 2 * 2
+        crop = f"crop={cw}:{min(ch, H)}:0:{max(0, (H - ch) // 2)}"
+
+    # Captions + hook headline.
+    OW, OH = 1080, 1920
+    c, hk = s["captions"], s["hook"]
+    styles = [style("Cap", c["font"], c["size"], ass_color(c["text_color"]), ass_color(c["outline_color"]),
+                    ass_color("#000000", 0.5), 1, c["outline"], 2, 2, 70, 70,
+                    round(OH * c["position_from_bottom_pct"] / 100))]
+    events = karaoke_events(chunk_words(clip_words, 18, max_words=c["words_per_line"], max_dur=2.5), "Cap",
+                            ass_color(c["text_color"]), ass_color(c["active_word_color"]),
+                            upper=c.get("uppercase", True), pop=True)
+    if hk.get("show") and sh.get("hook"):
+        styles.append(style("Hook", hk["font"], hk["size"], ass_color(hk["text_color"]), ass_color(hk["box_color"]),
+                            ass_color(hk["box_color"]), 3, 22, 0, 8, 90, 90, round(OH * hk["top_margin_pct"] / 100),
+                            spacing=1))
+        hl = (sh.get("highlight") or "").strip().upper()
+        hook_words = []
+        for wd in ass_escape(sh["hook"].upper()).split():
+            if hl and re.sub(r"\W", "", wd) == re.sub(r"\W", "", hl):
+                wd = rf"{{\1c{ass_color(hk['highlight_color'])}}}{wd}{{\1c{ass_color(hk['text_color'])}}}"
+            hook_words.append(wd)
+        events.insert(0, f"Dialogue: 1,{ass_time(0)},{ass_time(total)},Hook,,0,0,0,,{' '.join(hook_words)}")
+    ass_name = f"short{n:02d}.ass"
+    (work / ass_name).write_text(ass_file(OW, OH, styles, events, wrap=0))
+
+    # Trim pieces, join, crop, caption.
+    A = max(0.0, s0 - 1.0)
+    D = s1 - A + 0.5
+    parts, labels = [], []
+    for k, (a, b) in enumerate(segs):
+        parts.append(f"[0:v]trim=start={a - A:.3f}:end={b - A:.3f},setpts=PTS-STARTPTS[v{k}]")
+        parts.append(f"[1:a]atrim=start={a - A:.3f}:end={b - A:.3f},asetpts=PTS-STARTPTS[a{k}]")
+        labels.append(f"[v{k}][a{k}]")
+    fc = ";".join(parts) + f";{''.join(labels)}concat=n={len(segs)}:v=1:a=1[vc][ac];"
+    fc += (f"[vc]{crop},scale={OW}:{OH}:flags=lanczos,setsar=1,subtitles={ass_name}:fontsdir=fonts,"
+           f"format=yuv420p[v];[ac]afade=t=in:d=0.04,afade=t=out:st={max(0, total - 0.2):.3f}:d=0.2[a]")
+    name = f"{n:02d} - {safe_name(sh.get('title', 'Short'))}.mp4"
+    dest = outdir / name
+    ff(["-ss", f"{A:.3f}", "-t", f"{D:.3f}", "-i", src, "-ss", f"{A:.3f}", "-t", f"{D:.3f}", "-i", clean,
+        "-filter_complex", fc, "-map", "[v]", "-map", "[a]", *venc(OH), "-r", round(info["fps"]) or 30,
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dest], cwd=work)
+    sh["_file"], sh["_length"], sh["_from"], sh["_to"] = name, total, s0, s1
+    log(f"  ✓ {name} ({total:.0f}s)")
+    return dest
+
+
+# ───────────────────────── 6. notes ─────────────────────────
+
+def write_notes(path: Path, stem: str, data: dict, shorts: list[dict], sents: list[dict]) -> None:
+    ep = data.get("episode", {})
+    L = [f"# {stem}", ""]
+    if ep.get("titles"):
+        L += ["## Title options", *[f"{i}. {t}" for i, t in enumerate(ep["titles"], 1)], ""]
+    if ep.get("description"):
+        L += ["## Description", ep["description"], ""]
+    if ep.get("chapters"):
+        L += ["## Chapters (paste into the YouTube description)"]
+        chs = sorted(ep["chapters"], key=lambda c: c["start"])
+        chs[0]["start"] = 0
+        L += [f"{mmss(c['start'])} {c['title']}" for c in chs] + [""]
+    if ep.get("tags"):
+        L += ["## Tags", ", ".join(ep["tags"]), ""]
+    if shorts:
+        L += ["## Shorts (best first)", ""]
+        for sh in shorts:
+            L += [f"### {sh['_file'][:-4]}",
+                  f"- Length: {sh['_length']:.0f}s · from {mmss(sh['_from'])} to {mmss(sh['_to'])} in the episode"
+                  f" · score {sh.get('score', '?')}/10",
+                  f"- On-screen hook: {sh.get('hook', '')}", "", "Caption:", "", sh.get("caption", ""), ""]
+    L += ["## Transcript", "", *[f"[{mmss(x['s'])}] {x['text']}" for x in sents], ""]
+    path.write_text("\n".join(L))
+
+
+# ───────────────────────── main ─────────────────────────
+
+def load_config() -> dict:
+    """Defaults from config.default.json (updated with the app), overlaid with your config.json."""
+    def merge(base: dict, over: dict) -> dict:
+        for k, v in over.items():
+            if isinstance(v, dict) and isinstance(base.get(k), dict):
+                merge(base[k], v)
+            else:
+                base[k] = v
+        return base
+    cfg = json.loads((APP / "config.default.json").read_text())
+    user = APP / "config.json"
+    if user.exists():
+        try:
+            merge(cfg, json.loads(user.read_text()))
+        except json.JSONDecodeError as e:
+            raise SystemExit(f"config.json has a typo near line {e.lineno} (a missing quote or comma). "
+                             "Fix it, or copy config.backup.json over it.")
+    return cfg
+
+
+def load_env() -> None:
+    env = APP / ".env"
+    if env.exists():
+        for line in env.read_text().splitlines():
+            if "=" in line and not line.strip().startswith("#"):
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def main() -> None:
+    load_env()
+    ap = argparse.ArgumentParser(description="Green Effect Studio")
+    ap.add_argument("video", type=Path)
+    ap.add_argument("--out", type=Path, help="output folder (default: next to the video)")
+    ap.add_argument("--episode-only", action="store_true")
+    ap.add_argument("--shorts-only", action="store_true")
+    ap.add_argument("--replan", action="store_true", help="ask Claude for a fresh pick of shorts")
+    ap.add_argument("--preview", type=float, help="only process the first N seconds (for testing)")
+    args = ap.parse_args()
+
+    cfg = load_config()
+    src = args.video.expanduser().resolve()
+    if not src.exists():
+        raise SystemExit(f"Can't find {src}")
+    stem = src.stem
+    out = (args.out or src.parent / f"{stem} - Studio").expanduser().resolve()
+    work = out / ".work"
+    work.mkdir(parents=True, exist_ok=True)
+    fonts_link = work / "fonts"
+    if not fonts_link.exists():
+        fonts_link.symlink_to(FONTS, target_is_directory=True)
+
+    info = probe(src)
+    limit = args.preview
+    duration = min(info["duration"], limit) if limit else info["duration"]
+    log(f"{src.name}: {info['width']}x{info['height']}, {duration / 60:.1f} min")
+    if info["height"] < 2000 and not args.episode_only:
+        log("Tip: record in 4K if you can — shorts are cropped from the middle and stay sharper.")
+    t0 = time.time()
+
+    log("━━ Step 1/5 · Clean up audio")
+    clean = clean_audio(src, work, cfg, limit)
+    log("━━ Step 2/5 · Transcribe")
+    words = transcribe(clean, work, cfg)
+    log("━━ Step 3/5 · Pick shorts + write show notes (Claude)")
+    data = plan(words, work, cfg, duration, args.replan)
+    words = apply_corrections(words, data.get("corrections", []))
+
+    made: list[Path] = []
+    if not args.shorts_only:
+        log("━━ Step 4/5 · Full episode")
+        made += render_episode(src, info, clean, words, work, out, cfg, limit, stem)
+
+    done_shorts: list[dict] = []
+    if not args.episode_only:
+        log("━━ Step 5/5 · Shorts")
+        sdir = out / "Shorts"
+        sdir.mkdir(exist_ok=True)
+        picks = sorted(data.get("shorts", []), key=lambda x: -int(x.get("score", 0)))
+        picks = [p for p in picks if float(p["start"]) < duration][: cfg["shorts"]["count_max"]]
+        for n, sh in enumerate(picks, 1):
+            if render_short(n, sh, words, src, info, clean, work, sdir, cfg):
+                done_shorts.append(sh)
+        made += [sdir]
+
+    notes = out / f"{stem} - Show Notes.md"
+    write_notes(notes, stem, data, done_shorts, sentences(words))
+    made.append(notes)
+
+    log(f"Done in {(time.time() - t0) / 60:.1f} min. Everything is in:\n    {out}")
+    for p in made:
+        print(f"      • {p.name}")
+    if IS_MAC:
+        subprocess.run(["open", str(out)])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("\nStopped.")
