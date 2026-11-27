@@ -20,7 +20,7 @@ import wave
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 W, H = 1080, 1920
 
@@ -252,6 +252,14 @@ def render_end_card(dest: Path, fps: int, seconds: float, fonts: Path, logo: Pat
         s = 340 / max(logo_im.size)
         logo_im = logo_im.resize((round(logo_im.width * s), round(logo_im.height * s)), Image.LANCZOS)
     name = cfg.get("show_name", "The Green Effect Podcast").upper()
+    while text_w(f_name, name) > W - 140 and f_name.size > 60:  # the show name always fits the frame
+        f_name = font(fonts, "Anton-Regular.ttf", f_name.size - 4)
+    # one soft glow, drawn once and drifted each frame (blurred, so no rings)
+    glow_mask = Image.new("L", (1400, 1400), 0)
+    ImageDraw.Draw(glow_mask).ellipse([300, 300, 1100, 1100], fill=70)
+    glow_mask = glow_mask.filter(ImageFilter.GaussianBlur(160))
+    glow = Image.new("RGBA", glow_mask.size, lime)
+    glow.putalpha(glow_mask)
     lines = [(name, f_name, (255, 255, 255, 255), 860), (cfg.get("tagline", ""), f_tag, (196, 197, 200, 255), 1010),
              (cta.get("line1", ""), f_c1, lime, 1180), (cta.get("line2", ""), f_c2, yellow, 1260)]
     n = int(round(seconds * fps))
@@ -260,12 +268,8 @@ def render_end_card(dest: Path, fps: int, seconds: float, fonts: Path, logo: Pat
         c = Image.new("RGBA", (W, H), (0, 0, 0, 255))
         d = ImageDraw.Draw(c)
         # a slow lime glow that drifts: something always moving
-        g = Image.new("L", (W, H), 0)
-        gd = ImageDraw.Draw(g)
         cx, cy = W / 2 + math.sin(t * 1.3) * 60, 640 + math.cos(t * 1.1) * 40
-        for r, a in ((520, 18), (380, 26), (240, 34)):
-            gd.ellipse([cx - r, cy - r, cx + r, cy + r], fill=a)
-        c.paste(Image.new("RGBA", (W, H), lime), (0, 0), g)
+        c.alpha_composite(glow, (int(cx - glow.width / 2), int(cy - glow.height / 2)))
         # the rule wipes across first, then the logo rises out of it
         rw = ease_out(prog(t, 0.0, 0.3)) * 760
         d.rounded_rectangle([W / 2 - rw / 2, 800, W / 2 + rw / 2, 810], radius=5, fill=lime)
