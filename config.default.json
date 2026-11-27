@@ -8,6 +8,7 @@
     "target_lufs": -16,
     "true_peak": -1.5,
     "noise_reduction": true,
+    "profile": "classic",
     "mp3_bitrate": "160k"
   },
 
@@ -72,18 +73,7 @@
       "box_color": "#000000",
       "top_margin_pct": 11
     },
-    "motion": {
-      "enabled": true,
-      "accent_color": "#a2e743",
-      "push_in": 0.05,
-      "pop_color": "#a2e743",
-      "pop_text_color": "#000000",
-      "pop_y_pct": 36,
-      "end_card": true,
-      "end_card_seconds": 2.5,
-      "sfx": true,
-      "sfx_volume": 0.35
-    }
+    "style": "clean"
   },
 
   "deliver": {

@@ -23,7 +23,6 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 | File | Role |
 |---|---|
 | `studio.py` | The pipeline: audio cleanup (arnndn + EQ + two-pass loudnorm to −16 LUFS) → mlx-whisper (or faster-whisper off-Mac) word timestamps → Claude plan (shorts, titles, chapters, corrections) → captioned episode + MP3 + SRT → face-tracked 9:16 shorts (YuNet) with pause trimming, hook and karaoke captions (ASS via libass). Caches steps in `<video> - Studio/.work`. |
-| `motion.py` | The motion layer (1.4.0): Pillow-drawn overlay with alpha (hook card that wipes open with words sliding up in a mask, lime rule, up to 3 pops), the animated end card, and code-made sound effects. Imported defensively: if Pillow is missing or anything throws, `render_short` falls back to the classic look, so a short is never lost. |
 | `config.default.json` | Brand settings and defaults: lime `#a2e743`, yellow `#fdfd4f`, Anton and Montserrat, CTA "Text or call 519-500-1789". |
 | `Install.command` | Double-click installer: copies the app to `~/GreenEffectStudio`, downloads ffmpeg and uv, sets up Python, downloads the whisper model, builds the desktop app, checks Claude. |
 | `run.sh` | Run by the desktop app in the background: auto-update, then process each video, with notifications and an error dialog. |
@@ -31,11 +30,12 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 | `make_app.sh` / `droplet.applescript` | The drop-target app on the Desktop. |
 | `assets/` | Logo, OFL fonts, RNNoise model `sh.rnnn`, YuNet face model. |
 
-## Motion layer and delivery (1.4.0, 27 Nov 2026)
-- Stephen's house style (from the "Claude Motion" tutorial he chose): no fades, words slide up inside a mask, something always moving. `shorts.motion` in config turns it on/off and sets colours, push-in, pops, end card and sound.
-- **Pops** come from the plan: each short now has `pops` [{say, text}] (exact transcript words, on-screen text). Plans cached before 1.4.0 have none, so old episodes render without pops until `--replan`.
-- **Delivery:** `deliver()` copies the finished shorts into WorkDrive through TrueSync: it finds the folder named `deliver.folder_name` under `~/Library/CloudStorage/*WorkDrive*` or `~/Zoho WorkDrive*` (depth 4), then writes into `deliver.subfolder` as `GE - <episode> - <short>.mp4`. The `GE -` prefix is how the TFC Video Library tags them Green Effect (tfc-videos, `brand` trigger). Never into `Used - Post Amanda`.
-- Nothing here posts anything: shorts land in a review folder and Stephen decides.
+## 1.4.0 (27 Nov 2026): clean shorts, transcripts, WorkDrive, crisp audio option
+- **Shorts are clean by default** (`shorts.style: "clean"`): no burned-in captions or hook. Stephen adds text in his own tools so posts suit each platform. `"captioned"` restores the 1.3 look. (A motion overlay layer was built and dropped the same day: "not my style".)
+- **One transcript per short**: `Shorts/NN - Title.txt` plus `Shorts/All shorts - transcripts.txt`. He pastes these into his social media generator (a Claude Cowork project), the way he used Riverside transcripts.
+- **WorkDrive delivery**: `deliver()` copies shorts + transcripts through TrueSync into `<Videos To Be Posted - Shared With Amanda>/Green Effect - Shorts to review/<episode>/`, files named `GE - …` (the TFC Video Library's brand trigger files `GE -` under Green Effect). Searches `~/Library/CloudStorage/*WorkDrive*` and `~/Zoho WorkDrive*` to depth 4; `deliver.workdrive_folder` overrides. Never `Used - Post Amanda`. Nothing posts.
+- **Audio**: `audio.profile` = `classic` (1.3 chain, default) or `crisp` (afftdn + full arnndn + gentle expander + warmth/presence/air EQ + de-ess + tighter compression + limiter; noise floor about -62 dB vs -44 dB on his test file). Switch the default only after he picks it by ear: change it with a NEW default, since his config.json may hold `profile`.
+- A stronger AI cleaner (DeepFilterNet) would need a third-party binary or torch on his Mac: ask him before adding either.
 
 ## Testing (Linux container)
 - Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.
