@@ -8,6 +8,7 @@
     "target_lufs": -16,
     "true_peak": -1.5,
     "noise_reduction": true,
+    "profile": "classic",
     "mp3_bitrate": "160k"
   },
 
@@ -71,6 +72,14 @@
       "highlight_color": "#fdfd4f",
       "box_color": "#000000",
       "top_margin_pct": 11
-    }
+    },
+    "style": "clean"
+  },
+
+  "deliver": {
+    "copy_to_workdrive": true,
+    "workdrive_folder": "",
+    "folder_name": "Videos To Be Posted - Shared With Amanda",
+    "subfolder": "Green Effect - Shorts to review"
   }
 }

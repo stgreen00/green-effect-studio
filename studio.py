@@ -127,6 +127,20 @@ def clean_audio(src: Path, work: Path, cfg: dict, limit: float | None) -> Path:
         log("Audio already cleaned — reusing.")
         return out
     a = cfg["audio"]
+    if a.get("profile", "classic") == "crisp":   # 1.4.0: closer to Riverside Magic Audio
+        chain = ["highpass=f=80:poles=2"]
+        if a.get("noise_reduction", True):
+            chain += ["afftdn=nr=12:nf=-42:tn=1",            # steady room noise, tracked
+                      "arnndn=m=sh.rnnn:mix=1.0",              # speech-trained noise removal
+                      "agate=threshold=0.012:ratio=2.5:attack=4:release=180:range=0.25:knee=4"]  # quiet between words
+        chain += ["equalizer=f=120:t=q:w=1.0:g=1.5",          # warmth
+                  "equalizer=f=300:t=q:w=1.2:g=-3",           # less boxy
+                  "equalizer=f=4500:t=q:w=1.2:g=3",           # presence, clarity
+                  "highshelf=f=10000:g=2.5",                  # air
+                  "deesser=i=0.45:f=0.55",
+                  "acompressor=threshold=-24dB:ratio=4:attack=5:release=120:knee=4:makeup=3",
+                  "alimiter=limit=0.9:attack=3:release=50"]
+        return _finish_audio(src, out, chain, a, limit)
     chain = ["highpass=f=70"]
     if a.get("noise_reduction", True):
         chain.append("arnndn=m=sh.rnnn:mix=0.85")          # speech-trained noise removal
@@ -137,6 +151,10 @@ def clean_audio(src: Path, work: Path, cfg: dict, limit: float | None) -> Path:
         "deesser=i=0.3",
         "acompressor=threshold=-20dB:ratio=3:attack=10:release=150:makeup=2",
     ]
+    return _finish_audio(src, out, chain, a, limit)
+
+
+def _finish_audio(src: Path, out: Path, chain: list, a: dict, limit: float | None) -> Path:
     lim = ["-t", limit] if limit else []
     target = f"I={a['target_lufs']}:TP={a['true_peak']}:LRA=11"
     log("Cleaning audio (noise removal, EQ, compression) — measuring loudness…")
@@ -614,6 +632,7 @@ def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, cle
         events.insert(0, f"Dialogue: 1,{ass_time(0)},{ass_time(total)},Hook,,0,0,0,,{' '.join(hook_words)}")
     ass_name = f"short{n:02d}.ass"
     (work / ass_name).write_text(ass_file(OW, OH, styles, events, wrap=0))
+    burn = s.get("style", "clean") == "captioned"   # 1.4.0: clean by default; Stephen adds text in his own tools
 
     # Trim pieces, join, crop, caption.
     A = max(0.0, s0 - 1.0)
@@ -624,7 +643,7 @@ def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, cle
         parts.append(f"[1:a]atrim=start={a - A:.3f}:end={b - A:.3f},asetpts=PTS-STARTPTS[a{k}]")
         labels.append(f"[v{k}][a{k}]")
     fc = ";".join(parts) + f";{''.join(labels)}concat=n={len(segs)}:v=1:a=1[vc][ac];"
-    fc += (f"[vc]{crop},scale={OW}:{OH}:flags=lanczos,setsar=1,subtitles={ass_name}:fontsdir=fonts,"
+    fc += (f"[vc]{crop},scale={OW}:{OH}:flags=lanczos,setsar=1" + (f",subtitles={ass_name}:fontsdir=fonts" if burn else "") + ","
            f"format=yuv420p[v];[ac]afade=t=in:d=0.04,afade=t=out:st={max(0, total - 0.2):.3f}:d=0.2[a]")
     name = f"{n:02d} - {safe_name(sh.get('title', 'Short'))}.mp4"
     dest = outdir / name
@@ -632,7 +651,58 @@ def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, cle
         "-filter_complex", fc, "-map", "[v]", "-map", "[a]", *venc(OH), "-r", round(info["fps"]) or 30,
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dest], cwd=work)
     sh["_file"], sh["_length"], sh["_from"], sh["_to"] = name, total, s0, s1
+    sh["_text"] = " ".join(w["w"] for w in clip_words).strip()
+    (outdir / f"{name[:-4]}.txt").write_text(short_text(sh) + "\n")
     log(f"  ✓ {name} ({total:.0f}s)")
+    return dest
+
+
+def short_text(sh: dict) -> str:
+    """What Stephen pastes into his social media generator: the words of the short, nothing added."""
+    return (f"{sh['_file'][:-4]}\nLength: {sh['_length']:.0f}s (from {mmss(sh['_from'])} to {mmss(sh['_to'])} in the episode)\n\n"
+            f"Transcript:\n{sh['_text']}")
+
+
+def find_workdrive(cfg: dict) -> Path | None:
+    """The Amanda folder in WorkDrive TrueSync on this Mac, or None. deliver.workdrive_folder skips the search."""
+    d = cfg.get("deliver", {})
+    if d.get("workdrive_folder"):
+        p = Path(d["workdrive_folder"]).expanduser()
+        return p if p.is_dir() else None
+    target = d.get("folder_name", "Videos To Be Posted - Shared With Amanda")
+    roots = sorted((Path.home() / "Library/CloudStorage").glob("*WorkDrive*")) + sorted(Path.home().glob("Zoho WorkDrive*"))
+    for root in roots:
+        for dirpath, dirnames, _ in os.walk(root):
+            if Path(dirpath).name == target:
+                return Path(dirpath)
+            if len(Path(dirpath).relative_to(root).parts) >= 4:
+                dirnames[:] = []
+            else:
+                dirnames[:] = [x for x in dirnames if not x.startswith(".")]
+    return None
+
+
+def deliver(shorts: list[dict], sdir: Path, stem: str, cfg: dict) -> Path | None:
+    """Copy the shorts and their transcripts into WorkDrive (via TrueSync) for review."""
+    d = cfg.get("deliver", {})
+    if not d.get("copy_to_workdrive", True) or not shorts:
+        return None
+    base = find_workdrive(cfg)
+    if base is None:
+        log("WorkDrive folder not found on this Mac, so the shorts stay in the Studio folder only. "
+            "(Is TrueSync running? Or set deliver.workdrive_folder in config.json.)")
+        return None
+    dest = base / d.get("subfolder", "Green Effect - Shorts to review") / safe_name(stem, 60)
+    dest.mkdir(parents=True, exist_ok=True)
+    for sh in shorts:
+        stem_s = sh["_file"][:-4]
+        shutil.copy2(sdir / sh["_file"], dest / f"GE - {stem_s}.mp4")   # GE - : the Video Library files it under Green Effect
+        if (sdir / f"{stem_s}.txt").exists():
+            shutil.copy2(sdir / f"{stem_s}.txt", dest / f"GE - {stem_s}.txt")
+    all_txt = sdir / "All shorts - transcripts.txt"
+    if all_txt.exists():
+        shutil.copy2(all_txt, dest / all_txt.name)
+    log(f"Copied {len(shorts)} shorts and their transcripts to WorkDrive: {dest}")
     return dest
 
 
@@ -743,7 +813,7 @@ def main() -> None:
         log("━━ Step 5/5 · Shorts")
         sdir = out / "Shorts"
         sdir.mkdir(exist_ok=True)
-        for old in sdir.glob("[0-9][0-9] - *.mp4"):  # clear shorts from an earlier run
+        for old in [*sdir.glob("[0-9][0-9] - *.mp4"), *sdir.glob("[0-9][0-9] - *.txt")]:  # clear an earlier run
             old.unlink()
         picks = sorted(data.get("shorts", []), key=lambda x: -int(x.get("score", 0)))
         picks = [p for p in picks if float(p["start"]) < duration][: shorts_target(cfg, duration)]
@@ -752,8 +822,18 @@ def main() -> None:
                 done_shorts.append(sh)
         made += [sdir]
 
+    delivered = None
+    if done_shorts:
+        (out / "Shorts" / "All shorts - transcripts.txt").write_text(
+            "\n\n----------\n\n".join(short_text(sh) for sh in done_shorts) + "\n")
+        try:
+            delivered = deliver(done_shorts, out / "Shorts", stem, cfg)
+        except Exception as e:  # noqa: BLE001
+            log(f"Couldn't copy the shorts to WorkDrive ({e}); they are in the Studio folder.")
     notes = out / f"{stem} - Show Notes.md"
     write_notes(notes, stem, data, done_shorts, sentences(words))
+    if delivered:
+        notes.write_text(f"Shorts and transcripts copied to WorkDrive for review: {delivered}\n\n" + notes.read_text())
     made.append(notes)
 
     log(f"Done in {(time.time() - t0) / 60:.1f} min. Everything is in:\n    {out}")
