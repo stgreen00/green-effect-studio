@@ -27,6 +27,11 @@ FFMPEG = os.environ.get("GES_FFMPEG") or (str(_BIN / "ffmpeg") if (_BIN / "ffmpe
 FFPROBE = os.environ.get("GES_FFPROBE") or (str(_BIN / "ffprobe") if (_BIN / "ffprobe").exists() else "ffprobe")
 IS_MAC = platform.system() == "Darwin"
 
+try:  # the motion layer (1.4.0) needs Pillow; without it shorts keep the classic look
+    import motion
+except Exception:  # noqa: BLE001
+    motion = None
+
 
 # ───────────────────────── helpers ─────────────────────────
 
@@ -80,6 +85,10 @@ def venc(height: int) -> list:
         rate = "40M" if height > 1440 else "14M" if height > 720 else "6M"
         return ["-c:v", "h264_videotoolbox", "-b:v", rate, "-profile:v", "high", "-allow_sw", "1"]
     return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+
+
+def rgb_hex(hex_color: str) -> str:
+    return hex_color.lstrip("#").upper()[:6]
 
 
 def ass_color(hex_color: str, opacity: float = 1.0) -> str:
@@ -241,8 +250,12 @@ PLAN_SCHEMA = {
                 "title": {"type": "string"}, "hook": {"type": "string"},
                 "highlight": {"type": "string"}, "caption": {"type": "string"},
                 "score": {"type": "integer"},
+                "pops": {"type": "array", "items": {
+                    "type": "object",
+                    "properties": {"say": {"type": "string"}, "text": {"type": "string"}},
+                    "required": ["say", "text"], "additionalProperties": False}},
             },
-            "required": ["start", "end", "title", "hook", "highlight", "caption", "score"],
+            "required": ["start", "end", "title", "hook", "highlight", "caption", "score", "pops"],
             "additionalProperties": False}},
         "episode": {
             "type": "object",
@@ -292,7 +305,7 @@ Rules for every short:
 - The first sentence must hook a scroller within 2 seconds. Skip warm-up lines like "so anyway" or "okay".
 - It must make complete sense to someone who never saw the episode, and end on a finished thought (a takeaway, punchline or strong opinion).
 - No overlaps between shorts. Prefer strong opinions, surprising numbers, clear advice, humour and quotable lines. Avoid intros, outros, housekeeping and anything that depends on what is on screen.
-For each short give: `title` (file name, max 8 words), `hook` (on-screen headline, ALL CAPS, max 6 words, true to what is said), `highlight` (the single most important word of the hook), `caption` (social post: 1-3 short lines in the brand voice, then 3-5 hashtags), `score` (1-10, how likely it is to perform). Order shorts best first.
+For each short give: `title` (file name, max 8 words), `hook` (on-screen headline, ALL CAPS, max 6 words, true to what is said), `highlight` (the single most important word of the hook), `caption` (social post: 1-3 short lines in the brand voice, then 3-5 hashtags), `score` (1-10, how likely it is to perform), `pops` (0-3 on-screen call-outs for the strongest number or key phrase in the clip: `say` = 2-5 consecutive words exactly as they appear in the transcript inside this short, `text` = what appears on screen, ALL CAPS, max 3 words, numbers written as numbers like $65,000 or 5%; true to what is said, never a rate promise; leave the list empty when nothing earns one). Order shorts best first.
 
 2. EPISODE. `titles`: 5 title options, max 70 characters each. `description`: two short paragraphs, then a line "In this episode:" followed by 4-6 bullet lines starting with "- ". `chapters`: 4-10 chapters, first at 0, each a start time in seconds (copy from the transcript) and a short title. `tags`: 10-15 keywords.
 
@@ -388,7 +401,8 @@ def chunk_windows(chunks: list[list[dict]]) -> list[tuple[float, float]]:
     return wins
 
 
-def karaoke_events(chunks, style, base_c, active_c, upper=False, pop=False) -> list[str]:
+def karaoke_events(chunks, style, base_c, active_c, upper=False, pop=False, slide=None) -> list[str]:
+    """slide=(x, y_bottom, band): each new caption line slides up into place inside a mask (1.4.0)."""
     ev = []
     for c, (cs, ce) in zip(chunks, chunk_windows(chunks)):
         texts = [ass_escape(w["w"].upper() if upper else w["w"]) for w in c]
@@ -400,8 +414,15 @@ def karaoke_events(chunks, style, base_c, active_c, upper=False, pop=False) -> l
             on = rf"{{\1c{active_c}" + (r"\fscx108\fscy108" if pop else "") + "}"
             off = rf"{{\1c{base_c}" + (r"\fscx100\fscy100" if pop else "") + "}"
             line = " ".join(on + t + off if k == i else t for k, t in enumerate(texts))
+            if slide and i == 0:
+                x, yb, band = slide
+                line = (rf"{{\an2\move({x},{yb + band},{x},{yb},0,170)\clip(0,{yb - band},{W_SHORT},{yb + 14})}}"
+                        + line)
             ev.append(f"Dialogue: 0,{ass_time(t0)},{ass_time(t1)},{style},,0,0,0,,{line}")
     return ev
+
+
+W_SHORT = 1080
 
 
 def ass_file(w: int, h: int, styles: list[str], events: list[str], wrap: int) -> str:
@@ -557,7 +578,7 @@ def keep_segments(words: list[dict], i: int, j: int, s0: float, s1: float, tight
 
 
 def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, clean: Path, work: Path,
-                 outdir: Path, cfg: dict) -> Path | None:
+                 outdir: Path, cfg: dict, end_card: Path | None = None) -> Path | None:
     s = cfg["shorts"]
     snapped = snap_clip(words, float(sh["start"]), float(sh["end"]))
     if not snapped:
@@ -595,13 +616,17 @@ def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, cle
     # Captions + hook headline.
     OW, OH = 1080, 1920
     c, hk = s["captions"], s["hook"]
+    mo = s.get("motion", {})
+    use_motion = bool(mo.get("enabled")) and motion is not None
+    cap_y = OH - round(OH * c["position_from_bottom_pct"] / 100)
     styles = [style("Cap", c["font"], c["size"], ass_color(c["text_color"]), ass_color(c["outline_color"]),
                     ass_color("#000000", 0.5), 1, c["outline"], 2, 2, 70, 70,
                     round(OH * c["position_from_bottom_pct"] / 100))]
     events = karaoke_events(chunk_words(clip_words, 18, max_words=c["words_per_line"], max_dur=2.5), "Cap",
                             ass_color(c["text_color"]), ass_color(c["active_word_color"]),
-                            upper=c.get("uppercase", True), pop=True)
-    if hk.get("show") and sh.get("hook"):
+                            upper=c.get("uppercase", True), pop=True,
+                            slide=(OW // 2, cap_y, round(c["size"] * 1.35)) if use_motion else None)
+    if hk.get("show") and sh.get("hook") and not use_motion:
         styles.append(style("Hook", hk["font"], hk["size"], ass_color(hk["text_color"]), ass_color(hk["box_color"]),
                             ass_color(hk["box_color"]), 3, 22, 0, 8, 90, 90, round(OH * hk["top_margin_pct"] / 100),
                             spacing=1))
@@ -618,29 +643,127 @@ def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, cle
     # Trim pieces, join, crop, caption.
     A = max(0.0, s0 - 1.0)
     D = s1 - A + 0.5
+    fps = round(info["fps"]) or 30
     parts, labels = [], []
     for k, (a, b) in enumerate(segs):
         parts.append(f"[0:v]trim=start={a - A:.3f}:end={b - A:.3f},setpts=PTS-STARTPTS[v{k}]")
         parts.append(f"[1:a]atrim=start={a - A:.3f}:end={b - A:.3f},asetpts=PTS-STARTPTS[a{k}]")
         labels.append(f"[v{k}][a{k}]")
     fc = ";".join(parts) + f";{''.join(labels)}concat=n={len(segs)}:v=1:a=1[vc][ac];"
-    fc += (f"[vc]{crop},scale={OW}:{OH}:flags=lanczos,setsar=1,subtitles={ass_name}:fontsdir=fonts,"
-           f"format=yuv420p[v];[ac]afade=t=in:d=0.04,afade=t=out:st={max(0, total - 0.2):.3f}:d=0.2[a]")
     name = f"{n:02d} - {safe_name(sh.get('title', 'Short'))}.mp4"
     dest = outdir / name
-    ff(["-ss", f"{A:.3f}", "-t", f"{D:.3f}", "-i", src, "-ss", f"{A:.3f}", "-t", f"{D:.3f}", "-i", clean,
-        "-filter_complex", fc, "-map", "[v]", "-map", "[a]", *venc(OH), "-r", round(info["fps"]) or 30,
-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dest], cwd=work)
+    inputs = ["-ss", f"{A:.3f}", "-t", f"{D:.3f}", "-i", src, "-ss", f"{A:.3f}", "-t", f"{D:.3f}", "-i", clean]
+
+    made_motion = False
+    if use_motion:
+        try:
+            pops, sfx_events = [], [(0.0, "whoosh")]
+            for pp in (sh.get("pops") or [])[:3]:
+                t0 = motion.pop_time(pp.get("say", ""), clip_words)
+                if t0 is not None and pp.get("text") and t0 < total - 1.5 and all(abs(t0 - q.t0) > 1.8 for q in pops):
+                    pops.append(motion.Pop(pp["text"], t0, FONTS, mo))
+                    sfx_events.append((max(0.0, t0 - 0.12), "whoosh"))
+            sh["_pops"] = [(q.t0, pp) for q, pp in zip(pops, sh.get("pops") or [])]
+            hook = motion.Hook(sh["hook"], sh.get("highlight", ""), FONTS, hk, mo) if hk.get("show") and sh.get("hook") else None
+            ov = motion.render_overlay(work / f"short{n:02d}-overlay.mov", total, fps, hook, pops, FFMPEG)
+            sfx = motion.sfx_track(work / f"short{n:02d}-sfx.wav", total, sfx_events if mo.get("sfx", True) else [],
+                                   float(mo.get("sfx_volume", 0.35)))
+            end = end_card if (mo.get("end_card", True) and end_card is not None) else None
+            z = float(mo.get("push_in", 0.05))
+            bar = rgb_hex(mo.get("accent_color", "#a2e743"))
+            mfc = fc + (
+                f"[vc]{crop},scale={OW}:{OH}:flags=lanczos,setsar=1,"
+                f"scale=w='trunc({OW}*(1+{z}*t/{total:.3f})/2)*2':h='trunc({OH}*(1+{z}*t/{total:.3f})/2)*2'"
+                f":eval=frame:flags=bicubic,crop={OW}:{OH},subtitles={ass_name}:fontsdir=fonts[vs];"
+                f"[vs][2:v]overlay=0:0:shortest=1[vo];"
+                f"color=c=0x{bar}:s={OW}x10:r={fps}:d={total:.3f}[bar];"
+                f"[vo][bar]overlay=x='-w+w*t/{total:.3f}':y=0:shortest=1,format=yuv420p,setsar=1[vm];"
+                f"[ac]afade=t=in:d=0.04,afade=t=out:st={max(0, total - 0.2):.3f}:d=0.2,"
+                f"aresample=48000,aformat=channel_layouts=stereo[am];"
+                f"[3:a]aresample=48000,aformat=channel_layouts=stereo[sx];"
+                f"[am][sx]amix=inputs=2:duration=first:normalize=0[amx]")
+            minputs = inputs + ["-i", ov, "-i", sfx]
+            if end is not None:
+                mfc += (f";[4:v]fps={fps},scale={OW}:{OH},setsar=1,format=yuv420p[ev];"
+                        f"[4:a]aresample=48000,aformat=channel_layouts=stereo[ea];"
+                        f"[vm][amx][ev][ea]concat=n=2:v=1:a=1[v][a]")
+                minputs += ["-i", end]
+            else:
+                mfc += ";[vm]null[v];[amx]anull[a]"
+            ff([*minputs, "-filter_complex", mfc, "-map", "[v]", "-map", "[a]", *venc(OH), "-r", fps,
+                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dest], cwd=work)
+            made_motion = True
+        except Exception as e:  # never lose a short to the motion layer: fall back to the classic look
+            log(f"  Motion layer skipped for short {n} ({e}); making the classic version.")
+            sh.pop("_pops", None)
+            (work / ass_name).write_text(ass_file(OW, OH, styles, events, wrap=0))
+
+    if not made_motion:
+        if use_motion:  # rebuild the captions without the slide (and with the classic hook)
+            s2 = dict(s)
+            s2["motion"] = {"enabled": False}
+            cfg2 = dict(cfg)
+            cfg2["shorts"] = s2
+            return render_short(n, sh, words, src, info, clean, work, outdir, cfg2, None)
+        fc += (f"[vc]{crop},scale={OW}:{OH}:flags=lanczos,setsar=1,subtitles={ass_name}:fontsdir=fonts,"
+               f"format=yuv420p[v];[ac]afade=t=in:d=0.04,afade=t=out:st={max(0, total - 0.2):.3f}:d=0.2[a]")
+        ff([*inputs, "-filter_complex", fc, "-map", "[v]", "-map", "[a]", *venc(OH), "-r", fps,
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dest], cwd=work)
     sh["_file"], sh["_length"], sh["_from"], sh["_to"] = name, total, s0, s1
-    log(f"  ✓ {name} ({total:.0f}s)")
+    sh["_motion"] = made_motion
+    log(f"  ✓ {name} ({total:.0f}s{', motion' if made_motion else ''})")
+    return dest
+
+
+# ───────────────────────── 5b. deliver (1.4.0) ─────────────────────────
+
+def find_workdrive(cfg: dict) -> Path | None:
+    """The Amanda folder in WorkDrive TrueSync on this Mac, or None. Set deliver.workdrive_folder to skip the search."""
+    d = cfg.get("deliver", {})
+    if d.get("workdrive_folder"):
+        p = Path(d["workdrive_folder"]).expanduser()
+        return p if p.is_dir() else None
+    target = d.get("folder_name", "Videos To Be Posted - Shared With Amanda")
+    roots = sorted((Path.home() / "Library/CloudStorage").glob("*WorkDrive*")) + sorted(Path.home().glob("Zoho WorkDrive*"))
+    for root in roots:
+        for dirpath, dirnames, _ in os.walk(root):
+            depth = len(Path(dirpath).relative_to(root).parts)
+            if Path(dirpath).name == target:
+                return Path(dirpath)
+            if depth >= 4:
+                dirnames[:] = []
+            else:
+                dirnames[:] = [x for x in dirnames if not x.startswith(".")]
+    return None
+
+
+def deliver(shorts: list[dict], sdir: Path, stem: str, cfg: dict) -> Path | None:
+    """Copy the shorts into WorkDrive (via TrueSync) for review, named GE - <episode> - <short>.mp4."""
+    d = cfg.get("deliver", {})
+    if not d.get("copy_to_workdrive", True) or not shorts:
+        return None
+    base = find_workdrive(cfg)
+    if base is None:
+        log("WorkDrive folder not found on this Mac, so the shorts stay in the Studio folder only. "
+            "(Is TrueSync running? Or set deliver.workdrive_folder in config.json.)")
+        return None
+    dest = base / d.get("subfolder", "Green Effect - Shorts to review")
+    dest.mkdir(parents=True, exist_ok=True)
+    for sh in shorts:
+        name = f"GE - {safe_name(stem, 40)} - {sh['_file']}"
+        shutil.copy2(sdir / sh["_file"], dest / name)
+    log(f"Copied {len(shorts)} shorts to WorkDrive: {dest}")
     return dest
 
 
 # ───────────────────────── 6. notes ─────────────────────────
 
-def write_notes(path: Path, stem: str, data: dict, shorts: list[dict], sents: list[dict]) -> None:
+def write_notes(path: Path, stem: str, data: dict, shorts: list[dict], sents: list[dict],
+                delivered: Path | None = None) -> None:
     ep = data.get("episode", {})
     L = [f"# {stem}", ""]
+    if delivered:
+        L += [f"Shorts copied to WorkDrive for review: {delivered}", ""]
     if ep.get("titles"):
         L += ["## Title options", *[f"{i}. {t}" for i, t in enumerate(ep["titles"], 1)], ""]
     if ep.get("description"):
@@ -658,12 +781,27 @@ def write_notes(path: Path, stem: str, data: dict, shorts: list[dict], sents: li
             L += [f"### {sh['_file'][:-4]}",
                   f"- Length: {sh['_length']:.0f}s · from {mmss(sh['_from'])} to {mmss(sh['_to'])} in the episode"
                   f" · score {sh.get('score', '?')}/10",
-                  f"- On-screen hook: {sh.get('hook', '')}", "", "Caption:", "", sh.get("caption", ""), ""]
+                  f"- On-screen hook: {sh.get('hook', '')}",
+                  *([f"- Pops: " + ", ".join(f"{pp.get('text', '')} at {t0:.1f}s" for t0, pp in sh["_pops"])]
+                    if sh.get("_pops") else []),
+                  "", "Caption:", "", sh.get("caption", ""), ""]
     L += ["## Transcript", "", *[f"[{mmss(x['s'])}] {x['text']}" for x in sents], ""]
     path.write_text("\n".join(L))
 
 
 # ───────────────────────── main ─────────────────────────
+
+def np_end_sfx(seconds: float):
+    """A whoosh as the end card wipes in, then a soft hit, then silence."""
+    import numpy as np
+    n = int(seconds * motion.SR)
+    mix = np.zeros(n)
+    for t0, x in ((0.0, motion.whoosh(0.4, seed=9) * 0.8), (0.35, motion.soft_hit(110, 0.9) * 0.7)):
+        i = int(t0 * motion.SR)
+        x = x[: max(0, n - i)]
+        mix[i:i + len(x)] += x
+    return mix
+
 
 def load_config() -> dict:
     """Defaults from config.default.json (updated with the app), overlaid with your config.json."""
@@ -747,13 +885,33 @@ def main() -> None:
             old.unlink()
         picks = sorted(data.get("shorts", []), key=lambda x: -int(x.get("score", 0)))
         picks = [p for p in picks if float(p["start"]) < duration][: shorts_target(cfg, duration)]
+        end_card = None
+        mo = cfg["shorts"].get("motion", {})
+        if motion is not None and mo.get("enabled") and mo.get("end_card", True):
+            try:
+                sfx = motion.write_wav(work / "endcard-sfx.wav",
+                                       np_end_sfx(float(mo.get("end_card_seconds", 2.5))),
+                                       float(mo.get("sfx_volume", 0.35))) if mo.get("sfx", True) else None
+                end_card = motion.render_end_card(work / "endcard.mp4", round(info["fps"]) or 30,
+                                                  float(mo.get("end_card_seconds", 2.5)), FONTS, ASSETS / "logo.png",
+                                                  cfg, FFMPEG, sfx)
+            except Exception as e:  # noqa: BLE001
+                log(f"End card skipped ({e}).")
+        elif motion is None and mo.get("enabled"):
+            log("Motion layer unavailable (Pillow missing); shorts use the classic look.")
         for n, sh in enumerate(picks, 1):
-            if render_short(n, sh, words, src, info, clean, work, sdir, cfg):
+            if render_short(n, sh, words, src, info, clean, work, sdir, cfg, end_card):
                 done_shorts.append(sh)
         made += [sdir]
 
+    delivered = None
+    if done_shorts:
+        try:
+            delivered = deliver(done_shorts, out / "Shorts", stem, cfg)
+        except Exception as e:  # noqa: BLE001
+            log(f"Couldn't copy the shorts to WorkDrive ({e}); they are in the Studio folder.")
     notes = out / f"{stem} - Show Notes.md"
-    write_notes(notes, stem, data, done_shorts, sentences(words))
+    write_notes(notes, stem, data, done_shorts, sentences(words), delivered)
     made.append(notes)
 
     log(f"Done in {(time.time() - t0) / 60:.1f} min. Everything is in:\n    {out}")
