@@ -35,6 +35,7 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - **One transcript per short**: `Shorts/NN - Title.txt` plus `Shorts/All shorts - transcripts.txt`. He pastes these into his social media generator (a Claude Cowork project), the way he used Riverside transcripts.
 - **WorkDrive delivery**: `deliver()` copies shorts + transcripts through TrueSync into `<Videos To Be Posted - Shared With Amanda>/Green Effect - Shorts to review/<episode>/`, files named `GE - …` (the TFC Video Library's brand trigger files `GE -` under Green Effect). Searches `~/Library/CloudStorage/*WorkDrive*` and `~/Zoho WorkDrive*` to depth 4; `deliver.workdrive_folder` overrides. Never `Used - Post Amanda`. Nothing posts.
 - **Audio**: `audio.profile` = `classic` (1.3 chain, default) or `crisp` (afftdn + full arnndn + gentle expander + warmth/presence/air EQ + de-ess + tighter compression + limiter; noise floor about -62 dB vs -44 dB on his test file). Switch the default only after he picks it by ear: change it with a NEW default, since his config.json may hold `profile`.
+- **1.4.1 (27 Nov 2026): `crisp` is the default.** Stephen picked it by ear (A/B: as uploaded / classic / crisp). His config.json came from the 1.3 installer and has no `profile`, so the new default reaches him. `classic` stays available.
 - A stronger AI cleaner (DeepFilterNet) would need a third-party binary or torch on his Mac: ask him before adding either.
 
 ## Testing (Linux container)
