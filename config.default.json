@@ -8,7 +8,7 @@
     "target_lufs": -16,
     "true_peak": -1.5,
     "noise_reduction": true,
-    "profile": "deepest",
+    "profile": "deepest_low",
     "mp3_bitrate": "160k"
   },
 

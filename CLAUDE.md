@@ -71,6 +71,13 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - New profiles `deepest_3`, `deepest_6`, `deepest_9` (about +2.5 / +5.5 / +9 dB at 60-120 Hz on top of `deepest`, with a deeper 400 Hz cut so the boxy range grows by at most about 2 dB) and `deepest_low` (extra bass at 90 Hz, "chest", less at 120-250). They start with `volume=-6dB` after PREGAIN: with +18-21 dB shelves the pre-limiter peaks reached 0 dBFS, so the headroom keeps the limiter from pumping. Loudnorm sets the level afterwards.
 - **Sound test round 4:** 1 Deepest (current), 2 Deepest + a little, 3 Deepest + more, 4 Deepest + most, 5 Deepest + chest. He expects this to be the last round. When he picks, set `audio.profile` in `config.default.json` and give the Sound test a final list (or leave round 4).
 
+## 1.6.4 (14 Dec 2026): chest is the default, sound test round 5 (voice forward)
+- Round 4: he picked **5 Deepest + chest** (`deepest_low`): "the bass is definitely better, but my voice has to come out more. It still sounds like my voice is in a tunnel." **Default is now `deepest_low`.**
+- Echo lab (`scratchpad/lab/lab.py` style: synthetic dry voice + room IR): `deepest_low`'s 4-8 kHz is about 9 dB darker than a clean voice (-21 vs -11.8 dB), so it's muffled. Raw mic -18.3.
+- New profiles, all with `deepest_low`'s bass: `chest_clear` (-3 dB at 700 Hz, +3 dB at 3 kHz, highshelf 6 kHz -1.5), `chest_clearer` (-4.5 at 700, +5 at 3 kHz, highshelf 7 kHz +1, de-ess), `chest_forward` (clearer + 2.5:1 compression; lifts between-word echo about 2 dB), `chest_forward_room` (forward + arnndn mix 0.7 + soft agate; wins back about 1.3 dB of that echo).
+- **Sound test round 5:** 1 Deepest + chest (current), 2 Chest + clear, 3 Chest + clearer, 4 Chest + forward, 5 Chest + forward, less room.
+- If he still hears a tunnel after this, it's the room echo in the recording. Filters can't remove it: suggest a mic closer to his mouth (USB dynamic or lav) and soft furnishings, or ask before adding an AI de-reverb tool.
+
 ## Testing (Linux container)
 - Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.
 - Run `python3 studio.py VIDEO --preview 150` for a quick end-to-end check. Use `--shorts-only` or `--episode-only` to re-render one part.

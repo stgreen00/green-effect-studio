@@ -303,6 +303,52 @@ AUDIO_PROFILES = {
         "equalizer=f=400:t=q:w=1.4:g=-6.5",
         "highshelf=f=4500:g=-5",
         "alimiter=limit=0.95:attack=5:release=80"],
+    # 1.6.4: round 4 he picked deepest_low ("bass is definitely better") but "my voice has to come out more,
+    # still sounds like a tunnel". deepest_low's top end is about 9 dB darker than a clean voice (echo lab),
+    # so these keep its bass and restore clarity: cut 700 Hz (cupped/boxy), lift 3 kHz (presence).
+    # The forward ones add gentle 2.5:1 levelling, which lifts room echo about 2 dB; _room wins most of it
+    # back with stronger noise removal and a soft gate.
+    "chest_clear": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "volume=-6dB",
+        "lowshelf=f=220:g=14",
+        "equalizer=f=90:t=q:w=1:g=7",
+        "equalizer=f=400:t=q:w=1.4:g=-6.5",
+        "equalizer=f=700:t=q:w=1.2:g=-3",
+        "equalizer=f=3000:t=q:w=1.2:g=3",
+        "highshelf=f=6000:g=-1.5",
+        "alimiter=limit=0.95:attack=5:release=80"],
+    "chest_clearer": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "volume=-6dB",
+        "lowshelf=f=220:g=14",
+        "equalizer=f=90:t=q:w=1:g=7",
+        "equalizer=f=400:t=q:w=1.4:g=-6.5",
+        "equalizer=f=700:t=q:w=1.2:g=-4.5",
+        "equalizer=f=3000:t=q:w=1.2:g=5",
+        "highshelf=f=7000:g=1",
+        "deesser=i=0.3:f=0.5",
+        "alimiter=limit=0.95:attack=5:release=80"],
+    "chest_forward": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "volume=-6dB",
+        "lowshelf=f=220:g=14",
+        "equalizer=f=90:t=q:w=1:g=7",
+        "equalizer=f=400:t=q:w=1.4:g=-6.5",
+        "equalizer=f=700:t=q:w=1.2:g=-4.5",
+        "equalizer=f=3000:t=q:w=1.2:g=5",
+        "highshelf=f=7000:g=1",
+        "deesser=i=0.3:f=0.5",
+        "acompressor=threshold=-26dB:ratio=2.5:attack=10:release=150:knee=6:makeup=2",
+        "alimiter=limit=0.95:attack=5:release=80"],
+    "chest_forward_room": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.7"] + ["agate=threshold=0.02:ratio=2:attack=5:release=150:range=0.4:knee=6"] if nr else []) + [
+        "volume=-6dB",
+        "lowshelf=f=220:g=14",
+        "equalizer=f=90:t=q:w=1:g=7",
+        "equalizer=f=400:t=q:w=1.4:g=-6.5",
+        "equalizer=f=700:t=q:w=1.2:g=-4.5",
+        "equalizer=f=3000:t=q:w=1.2:g=5",
+        "highshelf=f=7000:g=1",
+        "deesser=i=0.3:f=0.5",
+        "acompressor=threshold=-26dB:ratio=2.5:attack=10:release=150:knee=6:makeup=2",
+        "alimiter=limit=0.95:attack=5:release=80"],
     # Deep plus radio-style levelling: fuller and more even, consonants a bit more forward.
     "radio": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
         "lowshelf=f=200:g=9",
@@ -378,12 +424,12 @@ def _finish_audio(src: Path, out: Path, chain: list, a: dict, limit: float | Non
 
 
 # Round 1 (1.6.0) light beat crisp/classic/natural. Round 2 (1.6.1) light_warm/warmer/full "all the same".
-# Round 3 (1.6.2) deepest won, "a little bit more bass". Round 4 (1.6.3): deepest, then more.
-SOUND_TEST = [("1 - Deepest (what you have now)", "deepest", "Your current sound, for comparison."),
-              ("2 - Deepest + a little", "deepest_3", "A little more bass than Deepest."),
-              ("3 - Deepest + more", "deepest_6", "Clearly more bass than Deepest."),
-              ("4 - Deepest + most", "deepest_9", "The most bass."),
-              ("5 - Deepest + chest", "deepest_low", "More of the lowest bass (chest), without more boom in the middle.")]
+# Round 3 (1.6.2) deepest. Round 4 (1.6.3) deepest_low (chest). Round 5 (1.6.4): same bass, voice forward.
+SOUND_TEST = [("1 - Deepest + chest (what you have now)", "deepest_low", "Your current sound, for comparison."),
+              ("2 - Chest + clear", "chest_clear", "Same bass, a clearer voice: less boxy, more presence."),
+              ("3 - Chest + clearer", "chest_clearer", "Same bass, much clearer voice."),
+              ("4 - Chest + forward", "chest_forward", "Clearer, plus gentle levelling that brings your voice up front."),
+              ("5 - Chest + forward, less room", "chest_forward_room", "Like 4, with a bit more room sound removed between words.")]
 
 
 def sound_test(src: Path, info: dict, out: Path, work: Path, cfg: dict, seconds: float = 40.0) -> Path:

@@ -189,7 +189,7 @@ function currentHTML(r) {
       logHTML(r, "log-" + r.id, "Technical details");
   } else if (r.state === "done" && r.mode === "soundtest") {
     h += `<p class="msg ok">Sound test ready: ${(r.choices || [1,2,3,4,5]).length} versions of the same 40 seconds, all at the same volume.</p>` +
-      `<ol class="pick">${(r.choices || ["Deepest (what you have now)", "Deepest + a little", "Deepest + more", "Deepest + most", "Deepest + chest"]).map(c => `<li>${esc(c)}</li>`).join("")}</ol>` +
+      `<ol class="pick">${(r.choices || ["Deepest + chest (what you have now)", "Chest + clear", "Chest + clearer", "Chest + forward", "Chest + forward, less room"]).map(c => `<li>${esc(c)}</li>`).join("")}</ol>` +
       `<p class="note">Listen with headphones, not laptop speakers (they can't play bass). In the folder, select a file and press the space bar to play it. Then tell Claude which number sounds best.</p>` +
       `<div class="btns"><button class="primary" data-act="open" data-what="soundtest" data-id="${esc(r.id)}">Open the Sound test folder</button></div>`;
   } else if (r.state === "done") {
