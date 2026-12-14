@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Green Effect Studio</title>
+<link rel="icon" href="/logo.png">
+<style>
+@font-face { font-family: "Anton"; src: url(/fonts/Anton-Regular.ttf); }
+@font-face { font-family: "Montserrat"; src: url(/fonts/Montserrat-SemiBold.ttf); font-weight: 400 600; }
+@font-face { font-family: "Montserrat"; src: url(/fonts/Montserrat-ExtraBold.ttf); font-weight: 700 800; }
+:root {
+  --ground: #000; --panel: #0f110d; --panel-2: #171a14; --line: #2a2f24;
+  --ink: #fff; --ink-2: #c4c5c8; --ink-3: #8d9089;
+  --lime: #a2e743; --green: #61d739; --yellow: #fdfd4f; --bad: #ff6b5e;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 400 15px/1.5 "Montserrat", -apple-system, sans-serif; }
+.wrap { max-width: 760px; margin: 0 auto; padding: 28px 20px 60px; }
+header { display: flex; align-items: center; gap: 16px; margin-bottom: 26px; }
+header img { width: 58px; height: auto; }
+header h1 { font: 400 30px/1 "Anton", Impact, sans-serif; letter-spacing: .02em; text-transform: uppercase; margin: 0; }
+header h1 span { color: var(--lime); }
+header p { margin: 4px 0 0; font-size: 12px; color: var(--ink-3); letter-spacing: .08em; text-transform: uppercase; font-weight: 700; }
+.live { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--lime); margin-right: 6px; vertical-align: 1px; animation: pulse 1.6s infinite; }
+.live.off { background: var(--ink-3); animation: none; }
+@keyframes pulse { 50% { opacity: .3; } }
+
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 22px; margin-bottom: 18px; }
+.card.failed { border-color: #5a2a25; }
+.card.done { border-color: #3c4a2c; }
+.video { font-weight: 800; font-size: 18px; overflow-wrap: anywhere; margin: 0; }
+.sub { color: var(--ink-3); font-size: 13px; margin: 2px 0 0; }
+.big { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 20px 0 8px; flex-wrap: wrap; }
+.pct { font: 400 54px/1 "Anton", Impact, sans-serif; color: var(--lime); }
+.eta { color: var(--ink-2); font-weight: 600; text-align: right; }
+.eta small { display: block; color: var(--ink-3); font-weight: 400; font-size: 13px; }
+.bar { height: 10px; background: var(--panel-2); border-radius: 99px; overflow: hidden; }
+.bar > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--green), var(--lime)); border-radius: 99px; transition: width .8s ease; }
+.bar.thin { height: 5px; margin-top: 8px; }
+.bar.indet > i { width: 30% !important; animation: slide 1.4s ease-in-out infinite; }
+@keyframes slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
+
+ol.steps { list-style: none; padding: 0; margin: 22px 0 0; display: grid; gap: 4px; }
+ol.steps li { display: grid; grid-template-columns: 32px 1fr auto; gap: 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
+ol.steps li:first-child { border-top: 0; }
+.ic { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 13px; border: 2px solid var(--line); color: var(--ink-3); }
+.done .ic { background: var(--lime); border-color: var(--lime); color: #0b1205; }
+.now .ic { border-color: var(--lime); border-top-color: transparent; animation: spin 1s linear infinite; }
+.now .ic b { animation: spin 1s linear infinite reverse; color: var(--lime); }
+.skip .ic { opacity: .4; }
+.fail .ic { background: var(--bad); border-color: var(--bad); color: #000; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.sn { font-weight: 700; padding-top: 3px; }
+.pending .sn, .skip .sn { color: var(--ink-3); }
+.detail { color: var(--ink-2); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+.st { color: var(--ink-3); font-size: 13px; padding-top: 4px; white-space: nowrap; }
+.now .st { color: var(--lime); font-weight: 700; }
+
+.msg { font-weight: 700; font-size: 17px; margin: 18px 0 4px; }
+.msg.ok { color: var(--lime); }
+.msg.bad { color: var(--bad); }
+.err { background: #1d0e0c; border: 1px solid #5a2a25; border-radius: 10px; padding: 12px 14px; font: 13px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: #ffd2cc; margin: 10px 0; }
+.btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+button { font: 700 14px/1 "Montserrat", sans-serif; padding: 12px 16px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); cursor: pointer; }
+button:hover { border-color: var(--lime); }
+button.primary { background: var(--lime); border-color: var(--lime); color: #0b1205; }
+button:focus-visible, summary:focus-visible { outline: 2px solid var(--yellow); outline-offset: 3px; }
+details { margin-top: 16px; }
+summary { cursor: pointer; color: var(--ink-3); font-size: 13px; font-weight: 700; }
+pre.log { margin: 10px 0 0; max-height: 300px; overflow: auto; background: #070806; border: 1px solid var(--line); border-radius: 10px; padding: 12px; font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.note { color: var(--ink-3); font-size: 13px; margin-top: 12px; }
+
+h2 { font: 400 20px/1 "Anton", Impact, sans-serif; letter-spacing: .03em; text-transform: uppercase; color: var(--ink-2); margin: 30px 0 10px; }
+.list { display: grid; gap: 8px; }
+.row { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.row .n { font-weight: 700; overflow-wrap: anywhere; }
+.row .w { font-size: 12px; color: var(--ink-3); }
+.row button { padding: 8px 12px; font-size: 12px; }
+.chip { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; padding: 3px 8px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
+.chip.done { color: var(--lime); } .chip.failed { color: var(--bad); } .chip.queued { color: var(--yellow); } .chip.running { color: var(--lime); }
+.empty { text-align: center; padding: 50px 20px; color: var(--ink-2); }
+.empty b { display: block; font: 400 28px/1.1 "Anton", Impact, sans-serif; text-transform: uppercase; color: var(--ink); margin-bottom: 8px; }
+.banner { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; color: var(--ink-2); font-size: 14px; margin-bottom: 18px; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--panel-2); border: 1px solid var(--line); padding: 10px 16px; border-radius: 99px; font-size: 14px; opacity: 0; transition: opacity .3s; pointer-events: none; }
+.toast.show { opacity: 1; }
+@media (max-width: 560px) { .pct { font-size: 44px; } .eta { text-align: left; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img src="/logo.png" alt="">
+    <div>
+      <h1><span>Green Effect</span> Studio</h1>
+      <p><span class="live" id="live"></span><span id="hdr">Live progress</span></p>
+    </div>
+  </header>
+  <div id="banner"></div>
+  <main id="main"><div class="empty"><b>Loading…</b></div></main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const WEIGHTS = [0.08, 0.17, 0.12, 0.38, 0.25];   // rough share of total time per step
+const DEFAULT_STEPS = ["Clean up audio", "Transcribe", "Pick shorts + show notes", "Full episode", "Shorts"];
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let openDetails = new Set(), clockSkew = 0, lastData = null, failures = 0;
+
+function dur(sec) {
+  sec = Math.max(0, Math.round(sec));
+  if (sec < 60) return sec + " sec";
+  const m = Math.round(sec / 60);
+  if (m < 60) return m + " min";
+  return Math.floor(m / 60) + " h " + (m % 60) + " min";
+}
+function when(ts) {
+  const d = new Date(ts * 1000), today = new Date();
+  const t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === today.toDateString() ? "Today " + t : d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + t;
+}
+function now() { return Date.now() / 1000 - clockSkew; }
+
+function overall(r) {
+  const skipped = (r.skipped || []).map(Number), step = Number(r.step || 0), p = Number(r.progress || 0);
+  let tot = 0, got = 0;
+  WEIGHTS.forEach((w, i) => {
+    const n = i + 1;
+    if (skipped.includes(n)) return;
+    tot += w;
+    if (r.state === "done" || n < step) got += w;
+    else if (n === step) got += w * p;
+  });
+  return tot ? got / tot : 0;
+}
+
+function stepsHTML(r) {
+  const names = r.steps || DEFAULT_STEPS, step = Number(r.step || 0), skipped = (r.skipped || []).map(Number);
+  const times = r.step_times || {};
+  return '<ol class="steps">' + names.map((name, i) => {
+    const n = i + 1;
+    let cls = "pending", st = "", icon = n, extra = "";
+    if (skipped.includes(n)) { cls = "skip"; st = "skipped"; icon = "–"; }
+    else if (r.state === "done" || n < step) {
+      cls = "done"; icon = "✓";
+      const later = Object.keys(times).map(Number).filter((k) => k > n).sort((x, y) => x - y);
+      const a = times[n], b = later.length ? times[later[0]] : r.state === "done" ? r.finished : null;
+      if (a && b) st = dur(b - a);
+    } else if (n === step) {
+      if (r.state === "running") {
+        cls = "now"; icon = "<b>•</b>";
+        const p = Number(r.progress || 0), indet = n === 3 || p <= 0;
+        st = indet ? dur(now() - (times[n] || now())) : Math.round(p * 100) + "%";
+        extra = (r.detail ? `<div class="detail">${esc(r.detail)}</div>` : "") +
+          `<div class="bar thin ${indet ? "indet" : ""}"><i style="width:${(p * 100).toFixed(1)}%"></i></div>`;
+      } else if (r.state === "failed") { cls = "fail"; icon = "!"; st = "stopped here"; }
+    }
+    return `<li class="${cls}"><span class="ic">${icon}</span><div><div class="sn">${esc(name)}</div>${extra}</div><span class="st">${st}</span></li>`;
+  }).join("") + "</ol>";
+}
+
+function logHTML(r, key, label) {
+  if (!r.tail || !r.tail.length) return "";
+  const open = openDetails.has(key) ? " open" : "";
+  return `<details data-key="${key}"${open}><summary>${label}</summary><pre class="log">${esc(r.tail.join("\n"))}</pre></details>`;
+}
+
+function currentHTML(r) {
+  const sub = [r.resolution, r.duration ? dur(r.duration) + " recording" : ""].filter(Boolean).join(" · ");
+  let h = `<section class="card ${r.state}"><p class="video">${esc(r.name || "Your video")}</p>` +
+    (sub ? `<p class="sub">${esc(sub)}</p>` : "");
+  if (r.state === "queued") {
+    h += `<p class="msg">Starting…</p><p class="note">Checking for updates and getting ready. This takes a few seconds.</p>`;
+  } else if (r.state === "running") {
+    const o = overall(r), el = now() - Number(r.started || now());
+    let eta = "Working out time left…";
+    if (o > 0.04 && el > 30) eta = "About " + dur(el / o - el) + " left";
+    h += `<div class="big"><span class="pct">${Math.floor(o * 100)}%</span>` +
+      `<span class="eta">${eta}<small>Running for ${dur(el)} · step ${r.step || 1} of 5</small></span></div>` +
+      `<div class="bar"><i style="width:${(o * 100).toFixed(1)}%"></i></div>` + stepsHTML(r) +
+      `<p class="note">You can keep using your Mac, or close this page; the work carries on. Keep the Mac awake and plugged in.</p>` +
+      logHTML(r, "log-" + r.id, "Technical details");
+  } else if (r.state === "done") {
+    const took = r.finished && r.started ? dur(r.finished - r.started) : "";
+    h += `<p class="msg ok">Done${took ? " in " + took : ""}. Your episode${Number(r.shorts) ? " and " + r.shorts + " shorts are" : " is"} ready.</p>` +
+      stepsHTML(r) + `<div class="btns"><button class="primary" data-act="open" data-what="folder" data-id="${esc(r.id)}">Open the Studio folder</button>` +
+      (r.workdrive ? `<button data-act="open" data-what="workdrive" data-id="${esc(r.id)}">Open the WorkDrive copy</button>` : "") + `</div>`;
+  } else if (r.state === "failed") {
+    h += `<p class="msg bad">Something went wrong${r.step_name ? " during “" + esc(r.step_name) + "”" : ""}.</p>` +
+      (r.error ? `<div class="err">${esc(r.error)}</div>` : "") + stepsHTML(r) +
+      `<div class="btns"><button class="primary" data-act="retry" data-id="${esc(r.id)}">Try again</button>` +
+      `<button data-act="open" data-what="log" data-id="${esc(r.id)}">Show the full log</button></div>` +
+      `<p class="note">Finished steps are reused, so trying again picks up where it stopped. If it fails again, send Claude a screenshot of this page.</p>` +
+      logHTML(r, "log-" + r.id, "Last lines of the log");
+  }
+  return h + "</section>";
+}
+
+function rowHTML(r) {
+  const label = { done: "Done", failed: "Failed", queued: "Up next", running: "Working" }[r.state] || r.state;
+  const t = r.finished || r.started || r.queued;
+  const btn = r.state === "done" ? `<button data-act="open" data-what="folder" data-id="${esc(r.id)}">Open folder</button>`
+    : r.state === "failed" ? `<button data-act="retry" data-id="${esc(r.id)}">Try again</button>` : "<span></span>";
+  return `<div class="row"><span class="chip ${esc(r.state)}">${esc(label)}</span><div><div class="n">${esc(r.name || "")}</div>` +
+    `<div class="w">${t ? when(t) : ""}</div></div>${btn}</div>`;
+}
+
+function render(data) {
+  const runs = data.runs || [];
+  $("#hdr").textContent = "Live progress" + (data.version ? " · version " + data.version : "");
+  const running = runs.find((r) => r.state === "running");
+  const queued = runs.filter((r) => r.state === "queued").sort((a, b) => a.queued - b.queued);
+  const current = running || queued[0] || runs[0];
+  if (!current) {
+    $("#main").innerHTML = `<div class="empty"><b>Nothing running</b>Drag a recording onto <strong>Green Effect Studio</strong> on your Desktop. Its progress shows here.</div>`;
+    document.title = "Green Effect Studio";
+    return;
+  }
+  const upNext = queued.filter((r) => r !== current);
+  const earlier = runs.filter((r) => r !== current && r.state !== "queued").slice(0, 8);
+  let h = currentHTML(current);
+  if (upNext.length) h += "<h2>Up next</h2><div class='list'>" + upNext.map(rowHTML).join("") + "</div>";
+  if (earlier.length) h += "<h2>Earlier</h2><div class='list'>" + earlier.map(rowHTML).join("") + "</div>";
+  $("#main").innerHTML = h;
+  document.title = current.state === "running" ? `${Math.floor(overall(current) * 100)}% · ${current.step_name || "Working"} · Green Effect Studio`
+    : current.state === "done" ? "✓ Done · Green Effect Studio" : current.state === "failed" ? "⚠ Problem · Green Effect Studio" : "Green Effect Studio";
+}
+
+async function poll() {
+  try {
+    const res = await fetch("/api/runs", { cache: "no-store" });
+    const data = await res.json();
+    clockSkew = Date.now() / 1000 - data.now;
+    lastData = data; failures = 0;
+    $("#banner").innerHTML = ""; $("#live").classList.remove("off");
+    render(data);
+  } catch (e) {
+    if (++failures >= 3) {
+      $("#live").classList.add("off");
+      $("#banner").innerHTML = `<div class="banner">The progress window has stopped (it closes itself when nothing has run for a while). Drop a video on <strong>Green Effect Studio</strong> to start it again.</div>`;
+    }
+  }
+  setTimeout(poll, 1500);
+}
+
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 3500);
+}
+
+document.addEventListener("toggle", (e) => {
+  const k = e.target.dataset && e.target.dataset.key;
+  if (k) e.target.open ? openDetails.add(k) : openDetails.delete(k);
+}, true);
+
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-act]");
+  if (!b) return;
+  const body = { id: b.dataset.id, what: b.dataset.what };
+  b.disabled = true;
+  try {
+    const res = await fetch("/api/" + b.dataset.act, { method: "POST", headers: { "Content-Type": "application/json", "X-GES": "1" }, body: JSON.stringify(body) });
+    const d = await res.json();
+    if (d.error) toast(d.error);
+    else if (b.dataset.act === "retry") toast("Starting again…");
+  } catch (_) { toast("Couldn't reach the app."); }
+  setTimeout(() => (b.disabled = false), 1500);
+});
+
+poll();
+</script>
+</body>
+</html>

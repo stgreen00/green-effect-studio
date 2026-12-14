@@ -20,7 +20,9 @@ Drop in a podcast recording and get back a finished episode, captions, podcast a
 ## Every episode
 1. Record with **QuickTime** (File → New Movie Recording) or **OBS**, in 4K if your camera supports it.
 2. **Drag the video** onto **Green Effect Studio** on your Desktop, or double-click the app and pick the file.
-3. A notification appears at each step. Keep your Mac open and plugged in; it won't go to sleep while working.
+3. A **progress window** opens in your browser: percent done, time left, and each step as it happens. Keep your Mac open and plugged in; it won't go to sleep while working.
+   - To bring it back later, double-click **Green Effect Studio** and choose **Show progress**.
+   - If something goes wrong, it shows what happened and a **Try again** button.
 4. When it's done (about 5–10 minutes), a folder named **`<video name> - Studio`** opens next to your video.
 
 The first time, macOS may ask to allow notifications or file access. Click **Allow**.

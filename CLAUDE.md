@@ -25,7 +25,8 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 | `studio.py` | The pipeline: audio cleanup (arnndn + EQ + two-pass loudnorm to −16 LUFS) → mlx-whisper (or faster-whisper off-Mac) word timestamps → Claude plan (shorts, titles, chapters, corrections) → captioned episode + MP3 + SRT → face-tracked 9:16 shorts (YuNet) with pause trimming, hook and karaoke captions (ASS via libass). Caches steps in `<video> - Studio/.work`. |
 | `config.default.json` | Brand settings and defaults: lime `#a2e743`, yellow `#fdfd4f`, Anton and Montserrat, CTA "Text or call 519-500-1789". |
 | `Install.command` | Double-click installer: copies the app to `~/GreenEffectStudio`, downloads ffmpeg and uv, sets up Python, downloads the whisper model, builds the desktop app, checks Claude. |
-| `run.sh` | Run by the desktop app in the background: auto-update, then process each video, with notifications and an error dialog. |
+| `run.sh` | Run by the desktop app in the background: queue the videos, open the progress window, auto-update, then process each video, with notifications and an error dialog. |
+| `progress.py` / `progress.html` | Progress window (1.5.0): stdlib web server on 127.0.0.1:8765 (next free port up to 8775, saved in `logs/status/server.port`). `studio.py` writes `logs/status/<id>.json` (`Status` class, `GES_STATUS`); the page polls `/api/runs`. Buttons: open folder/log, Try again. Stops itself after 45 idle minutes. |
 | `update.sh` | Self-updater (see above). |
 | `make_app.sh` / `droplet.applescript` | The drop-target app on the Desktop. |
 | `assets/` | Logo, OFL fonts, RNNoise model `sh.rnnn`, YuNet face model. |
@@ -38,10 +39,17 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - **1.4.1 (27 Nov 2026): `crisp` is the default.** Stephen picked it by ear (A/B: as uploaded / classic / crisp). His config.json came from the 1.3 installer and has no `profile`, so the new default reaches him. `classic` stays available.
 - A stronger AI cleaner (DeepFilterNet) would need a third-party binary or torch on his Mac: ask him before adding either.
 
+## 1.5.0 (14 Dec 2026): progress window, ffmpeg fix
+- **Bug fixed:** his first real run failed at Transcribe with `FileNotFoundError: 'ffmpeg'`. mlx-whisper's `load_audio` shells out to plain `ffmpeg`, which isn't on PATH on his Mac (ours is in `bin/`). Now `transcribe()` passes a float32 numpy array (mlx-whisper never calls ffmpeg then), `studio.py` prepends the `GES_FFMPEG` folder to PATH, and `run.sh` puts `$DEST/bin` first on PATH.
+- **Progress window:** opens in his browser when he drops a video. Shows overall %, time left, the 5 steps with live bars, the error and log tail on failure, a queue, and history. Double-clicking the app now asks "Show progress" or "Pick a video…".
+- `ff()` takes `total=` (seconds of output) + `span=` and reads `-progress pipe:1`. Transcription progress hooks mlx-whisper's own tqdm bar (`_watch_mlx_progress`, cosmetic, skipped if its layout changes).
+- `run.sh` keeps the queue ids in `GES_IDS` across the post-update restart. The first 1.5.0 run starts from the old 1.4.1 `run.sh`, which execs the new one with `GES_UPDATED=1`.
+
 ## Testing (Linux container)
 - Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.
 - Run `python3 studio.py VIDEO --preview 150` for a quick end-to-end check. Use `--shorts-only` or `--episode-only` to re-render one part.
 - Check the bash files with `bash -n` and make sure there are no `$var` + non-ASCII sequences.
+- `run.sh` + the progress window can be tested against a fake HOME, with stub `caffeinate`, `osascript` and `open` on PATH and `GES_UPDATED=1` (otherwise the updater installs `main` over the test copy). Screenshot the page with Playwright.
 - The updater can be tested against a fake HOME. Keep its offline behaviour intact: no network means a silent no-op.
 
 ## Related

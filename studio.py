@@ -15,6 +15,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -26,6 +27,60 @@ _BIN = APP / "bin"
 FFMPEG = os.environ.get("GES_FFMPEG") or (str(_BIN / "ffmpeg") if (_BIN / "ffmpeg").exists() else "ffmpeg")
 FFPROBE = os.environ.get("GES_FFPROBE") or (str(_BIN / "ffprobe") if (_BIN / "ffprobe").exists() else "ffprobe")
 IS_MAC = platform.system() == "Darwin"
+# 1.5.0: libraries that call plain "ffmpeg" (mlx-whisper did) must find the app's own copy in bin/.
+for _tool in (FFMPEG, FFPROBE):
+    if os.path.isabs(_tool) and os.path.dirname(_tool) not in os.environ.get("PATH", "").split(os.pathsep):
+        os.environ["PATH"] = os.path.dirname(_tool) + os.pathsep + os.environ.get("PATH", "")
+
+
+# ───────────────────────── progress (read by progress.py) ─────────────────────────
+
+STEPS = ["Clean up audio", "Transcribe", "Pick shorts + show notes", "Full episode", "Shorts"]
+
+
+class Status:
+    """Writes a small JSON file that the progress window polls. A no-op unless GES_STATUS is set."""
+
+    def __init__(self) -> None:
+        p = os.environ.get("GES_STATUS")
+        self.path = Path(p) if p else None
+        self.d: dict = {}
+        self._last = 0.0
+        if self.path and self.path.exists():
+            try:
+                self.d = json.loads(self.path.read_text())
+            except ValueError:
+                self.d = {}
+
+    def set(self, force: bool = True, **kw) -> None:
+        self.d.update(kw)
+        if not self.path:
+            return
+        now = time.time()
+        if not force and now - self._last < 1.0:
+            return
+        self._last = now
+        self.d["updated"] = now
+        try:
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.d))
+            tmp.replace(self.path)
+        except OSError:
+            pass  # progress is nice to have; never let it stop a render
+
+    def step(self, n: int, detail: str = "") -> None:
+        done = self.d.get("step_times", {})
+        done[str(n)] = time.time()
+        self.set(step=n, step_name=STEPS[n - 1], progress=0.0, detail=detail, step_times=done)
+
+    def progress(self, frac: float, detail: str | None = None) -> None:
+        kw = {"progress": round(min(max(frac, 0.0), 1.0), 4)}
+        if detail is not None:
+            kw["detail"] = detail
+        self.set(force=detail is not None, **kw)
+
+
+STATUS = Status()
 
 
 # ───────────────────────── helpers ─────────────────────────
@@ -38,15 +93,35 @@ def log(msg: str) -> None:
                        capture_output=True)
 
 
-def ff(args: list, cwd: Path | None = None, capture: bool = False) -> str:
+def ff(args: list, cwd: Path | None = None, capture: bool = False, total: float | None = None,
+       span: tuple[float, float] = (0.0, 1.0)) -> str:
+    """Run ffmpeg. With total (seconds of output), report progress into span of the current step."""
     cmd = [FFMPEG, "-hide_banner", "-y"]
     cmd += ["-loglevel", "info"] if capture else ["-loglevel", "error", "-stats"]
+    if total:
+        cmd += ["-progress", "pipe:1"]
     cmd += [str(a) for a in args]
-    r = subprocess.run(cmd, cwd=cwd, stderr=subprocess.PIPE if capture else None, text=True)
-    if r.returncode:
-        tail = (r.stderr or "")[-1500:] if capture else ""
-        raise SystemExit(f"\nffmpeg failed ({r.returncode}).\n{tail}\nCommand: {' '.join(cmd)[:800]}")
-    return r.stderr or ""
+    err = tempfile.TemporaryFile(mode="w+") if capture else None
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE if total else None, stderr=err, text=True)
+    if total:
+        lo, hi = span
+        for line in p.stdout:
+            if line.startswith("out_time_us="):
+                try:
+                    STATUS.progress(lo + (hi - lo) * int(line.split("=", 1)[1]) / 1e6 / total)
+                except ValueError:
+                    pass  # "N/A" before the first frame
+    rc = p.wait()
+    text = ""
+    if err:
+        err.seek(0)
+        text = err.read()
+        err.close()
+    if rc:
+        raise SystemExit(f"\nffmpeg failed ({rc}).\n{text[-1500:]}\nCommand: {' '.join(cmd)[:800]}")
+    if total:
+        STATUS.progress(span[1])
+    return text
 
 
 def probe(path: Path) -> dict:
@@ -121,7 +196,7 @@ def safe_name(text: str, limit: int = 60) -> str:
 
 # ───────────────────────── 1. audio ─────────────────────────
 
-def clean_audio(src: Path, work: Path, cfg: dict, limit: float | None) -> Path:
+def clean_audio(src: Path, work: Path, cfg: dict, limit: float | None, dur: float | None = None) -> Path:
     out = work / "clean.wav"
     if out.exists():
         log("Audio already cleaned — reusing.")
@@ -140,7 +215,7 @@ def clean_audio(src: Path, work: Path, cfg: dict, limit: float | None) -> Path:
                   "deesser=i=0.45:f=0.55",
                   "acompressor=threshold=-24dB:ratio=4:attack=5:release=120:knee=4:makeup=3",
                   "alimiter=limit=0.9:attack=3:release=50"]
-        return _finish_audio(src, out, chain, a, limit)
+        return _finish_audio(src, out, chain, a, limit, dur)
     chain = ["highpass=f=70"]
     if a.get("noise_reduction", True):
         chain.append("arnndn=m=sh.rnnn:mix=0.85")          # speech-trained noise removal
@@ -151,26 +226,52 @@ def clean_audio(src: Path, work: Path, cfg: dict, limit: float | None) -> Path:
         "deesser=i=0.3",
         "acompressor=threshold=-20dB:ratio=3:attack=10:release=150:makeup=2",
     ]
-    return _finish_audio(src, out, chain, a, limit)
+    return _finish_audio(src, out, chain, a, limit, dur)
 
 
-def _finish_audio(src: Path, out: Path, chain: list, a: dict, limit: float | None) -> Path:
+def _finish_audio(src: Path, out: Path, chain: list, a: dict, limit: float | None,
+                  dur: float | None = None) -> Path:
     lim = ["-t", limit] if limit else []
     target = f"I={a['target_lufs']}:TP={a['true_peak']}:LRA=11"
     log("Cleaning audio (noise removal, EQ, compression) — measuring loudness…")
+    STATUS.progress(0.0, "Measuring loudness")
     err = ff(lim + ["-i", src, "-vn", "-af", ",".join(chain + [f"loudnorm={target}:print_format=json"]),
-                    "-f", "null", "-"], cwd=MODELS, capture=True)
+                    "-f", "null", "-"], cwd=MODELS, capture=True, total=dur, span=(0.0, 0.5))
     m = json.loads(err[err.rfind("{"): err.rfind("}") + 1])
     norm = (f"loudnorm={target}:measured_I={m['input_i']}:measured_TP={m['input_tp']}"
             f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}"
             f":offset={m['target_offset']}:linear=true")
     log(f"Loudness was {m['input_i']} LUFS → setting to {a['target_lufs']} LUFS.")
+    STATUS.progress(0.5, "Removing noise and setting loudness")
     ff(lim + ["-i", src, "-vn", "-af", ",".join(chain + [norm]),
-              "-ar", 48000, "-ac", 2, "-c:a", "pcm_s16le", out], cwd=MODELS)
+              "-ar", 48000, "-ac", 2, "-c:a", "pcm_s16le", out], cwd=MODELS, total=dur, span=(0.5, 1.0))
     return out
 
 
 # ───────────────────────── 2. transcript ─────────────────────────
+
+def _watch_mlx_progress() -> None:
+    """Report mlx-whisper's own progress bar to the progress window. Cosmetic: skipped if its layout changes."""
+    try:
+        import tqdm as _tqdm
+        mod = sys.modules.get("mlx_whisper.transcribe")
+        if mod is None or getattr(mod, "tqdm", None) is not _tqdm:
+            return
+
+        class _Bar(_tqdm.tqdm):
+            def update(self, n=1):
+                r = super().update(n)
+                if self.total:
+                    STATUS.progress(self.n / self.total)
+                return r
+
+        class _Shim:
+            tqdm = _Bar
+
+        mod.tqdm = _Shim
+    except Exception:  # noqa: BLE001
+        pass
+
 
 def transcribe(clean: Path, work: Path, cfg: dict) -> list[dict]:
     tj = work / "transcript.json"
@@ -178,13 +279,22 @@ def transcribe(clean: Path, work: Path, cfg: dict) -> list[dict]:
         log("Transcript already done — reusing.")
         return json.loads(tj.read_text())["words"]
     wav16 = work / "speech16k.wav"
+    STATUS.progress(0.0, "Preparing the audio")
     ff(["-i", clean, "-ac", 1, "-ar", 16000, wav16])
+    # Hand the whisper libraries the samples directly, so they never need to find ffmpeg themselves.
+    import wave
+    import numpy as np
+    with wave.open(str(wav16)) as wf:
+        pcm = np.frombuffer(wf.readframes(wf.getnframes()), np.int16).astype(np.float32) / 32768
+    secs = max(len(pcm) / 16000, 1.0)
     t = cfg["transcription"]
     words: list[dict] = []
     try:
         import mlx_whisper  # Apple Silicon
         log(f"Transcribing on the Mac's GPU ({t['mac_model']})…")
-        res = mlx_whisper.transcribe(str(wav16), path_or_hf_repo=t["mac_model"], word_timestamps=True,
+        STATUS.progress(0.0, "Turning speech into text")
+        _watch_mlx_progress()
+        res = mlx_whisper.transcribe(pcm, path_or_hf_repo=t["mac_model"], word_timestamps=True,
                                      language=t["language"], initial_prompt=cfg["vocabulary"],
                                      condition_on_previous_text=False, verbose=False)
         for seg in res["segments"]:
@@ -193,15 +303,13 @@ def transcribe(clean: Path, work: Path, cfg: dict) -> list[dict]:
     except ImportError:
         from faster_whisper import WhisperModel
         log(f"Transcribing ({t['other_model']})…")
+        STATUS.progress(0.0, "Turning speech into text")
         model = WhisperModel(t["other_model"], device="auto", compute_type="int8")
-        import wave
-        import numpy as np
-        with wave.open(str(wav16)) as wf:
-            pcm = np.frombuffer(wf.readframes(wf.getnframes()), np.int16).astype(np.float32) / 32768
         segs, _ = model.transcribe(pcm, language=t["language"], word_timestamps=True,
                                    vad_filter=True, initial_prompt=cfg["vocabulary"],
                                    condition_on_previous_text=False)
         for seg in segs:
+            STATUS.progress(float(seg.end) / secs)
             for w in seg.words or []:
                 words.append({"w": w.word.strip(), "s": float(w.start), "e": float(w.end)})
     words = [w for w in words if w["w"]]
@@ -339,6 +447,7 @@ def ask_claude(prompt: str, cfg: dict, work: Path) -> dict:
     if os.environ.get("ANTHROPIC_API_KEY"):
         import anthropic
         log(f"Asking Claude ({c['model']}) to pick shorts and write show notes…")
+        STATUS.progress(0.0, "Claude is reading the transcript (usually 1–4 minutes)")
         client = anthropic.Anthropic()
         with client.messages.stream(
             model=c["model"], max_tokens=32000,
@@ -355,6 +464,7 @@ def ask_claude(prompt: str, cfg: dict, work: Path) -> dict:
     cli = find_claude_cli()
     if cli:
         log("Asking Claude (via your Claude Code login) to pick shorts and write show notes…")
+        STATUS.progress(0.0, "Claude is reading the transcript (usually 1–4 minutes)")
         full = (prompt + "\n\nDo not use any tools. Reply with ONLY one JSON object (no prose, no code fences) "
                 "that matches this JSON Schema:\n" + json.dumps(PLAN_SCHEMA))
         r = subprocess.run([cli, "-p", "--output-format", "json"], input=full, capture_output=True,
@@ -458,15 +568,19 @@ def render_episode(src: Path, info: dict, clean: Path, words: list[dict], work: 
     ext = ".mp4" if info["vcodec"] in ("h264", "hevc") else ".mov"
     clean_vid = out / f"{stem} - Full Episode (no captions){ext}"
     log("Full episode, no captions (original video + cleaned audio)…")
+    end_t = limit or info["duration"]
+    STATUS.progress(0.0, "Episode without captions")
     ff(lim + ["-i", src, "-i", clean, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-              "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", clean_vid])
+              "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", clean_vid],
+       total=end_t, span=(0.0, 0.08))
     made.append(clean_vid)
 
     # b) Podcast audio for Apple/Spotify.
     mp3 = out / f"{stem} - Podcast Audio.mp3"
+    STATUS.progress(0.08, "Podcast MP3")
     ff(["-i", clean, "-c:a", "libmp3lame", "-b:a", cfg["audio"]["mp3_bitrate"],
         "-metadata", f"artist={cfg['host']}", "-metadata", f"album={cfg['show_name']}",
-        "-metadata", f"title={stem}", mp3])
+        "-metadata", f"title={stem}", mp3], total=end_t, span=(0.08, 0.15))
     made.append(mp3)
 
     # c) Captions file for YouTube.
@@ -489,7 +603,6 @@ def render_episode(src: Path, info: dict, clean: Path, words: list[dict], work: 
     events = karaoke_events(chunk_words(words, c["max_chars"]), "Cap", ass_color(c["text_color"]),
                             ass_color(c["active_word_color"]))
     cta = e.get("cta", {})
-    end_t = limit or info["duration"]
     if cta.get("show"):
         cs = round(H * 0.032)
         styles.append(style("CTA", "Montserrat ExtraBold", cs, ass_color("#ffffff"), ass_color("#000000"),
@@ -515,8 +628,10 @@ def render_episode(src: Path, info: dict, clean: Path, words: list[dict], work: 
     vf += "subtitles=episode.ass:fontsdir=fonts,format=yuv420p[v]"
     cap_vid = out / f"{stem} - Full Episode (captions).mp4"
     log(f"Full episode with captions, logo and call-to-action ({W}x{H}) — the longest step…")
+    STATUS.progress(0.15, "Episode with captions, logo and call-to-action")
     ff(inputs + ["-filter_complex", vf, "-map", "[v]", "-map", "1:a:0", *venc(H),
-                 "-c:a", "aac", "-b:a", "192k", "-t", end_t, "-movflags", "+faststart", cap_vid], cwd=work)
+                 "-c:a", "aac", "-b:a", "192k", "-t", end_t, "-movflags", "+faststart", cap_vid], cwd=work,
+       total=end_t, span=(0.15, 1.0))
     made.insert(0, cap_vid)
     return made
 
@@ -575,7 +690,7 @@ def keep_segments(words: list[dict], i: int, j: int, s0: float, s1: float, tight
 
 
 def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, clean: Path, work: Path,
-                 outdir: Path, cfg: dict) -> Path | None:
+                 outdir: Path, cfg: dict, of: int = 1) -> Path | None:
     s = cfg["shorts"]
     snapped = snap_clip(words, float(sh["start"]), float(sh["end"]))
     if not snapped:
@@ -647,9 +762,11 @@ def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, cle
            f"format=yuv420p[v];[ac]afade=t=in:d=0.04,afade=t=out:st={max(0, total - 0.2):.3f}:d=0.2[a]")
     name = f"{n:02d} - {safe_name(sh.get('title', 'Short'))}.mp4"
     dest = outdir / name
+    STATUS.progress((n - 1) / of, f"Short {n} of {of}: {sh.get('title', '')}".strip(": "))
     ff(["-ss", f"{A:.3f}", "-t", f"{D:.3f}", "-i", src, "-ss", f"{A:.3f}", "-t", f"{D:.3f}", "-i", clean,
         "-filter_complex", fc, "-map", "[v]", "-map", "[a]", *venc(OH), "-r", round(info["fps"]) or 30,
-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dest], cwd=work)
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dest], cwd=work,
+       total=total, span=((n - 1) / of, n / of))
     sh["_file"], sh["_length"], sh["_from"], sh["_to"] = name, total, s0, s1
     sh["_text"] = " ".join(w["w"] for w in clip_words).strip()
     (outdir / f"{name[:-4]}.txt").write_text(short_text(sh) + "\n")
@@ -795,22 +912,31 @@ def main() -> None:
         log("Tip: record in 4K if you can — shorts are cropped from the middle and stay sharper.")
     t0 = time.time()
 
+    STATUS.set(state="running", pid=os.getpid(), video=str(src), name=src.name, out=str(out),
+               duration=duration, resolution=f"{info['width']}x{info['height']}", started=t0, steps=STEPS,
+               skipped=[4] if args.shorts_only else [5] if args.episode_only else [])
+
     log("━━ Step 1/5 · Clean up audio")
-    clean = clean_audio(src, work, cfg, limit)
+    STATUS.step(1)
+    clean = clean_audio(src, work, cfg, limit, duration)
     log("━━ Step 2/5 · Transcribe")
+    STATUS.step(2)
     words = transcribe(clean, work, cfg)
     log("━━ Step 3/5 · Pick shorts + write show notes (Claude)")
+    STATUS.step(3)
     data = plan(words, work, cfg, duration, args.replan)
     words = apply_corrections(words, data.get("corrections", []))
 
     made: list[Path] = []
     if not args.shorts_only:
         log("━━ Step 4/5 · Full episode")
+        STATUS.step(4)
         made += render_episode(src, info, clean, words, work, out, cfg, limit, stem)
 
     done_shorts: list[dict] = []
     if not args.episode_only:
         log("━━ Step 5/5 · Shorts")
+        STATUS.step(5)
         sdir = out / "Shorts"
         sdir.mkdir(exist_ok=True)
         for old in [*sdir.glob("[0-9][0-9] - *.mp4"), *sdir.glob("[0-9][0-9] - *.txt")]:  # clear an earlier run
@@ -818,11 +944,12 @@ def main() -> None:
         picks = sorted(data.get("shorts", []), key=lambda x: -int(x.get("score", 0)))
         picks = [p for p in picks if float(p["start"]) < duration][: shorts_target(cfg, duration)]
         for n, sh in enumerate(picks, 1):
-            if render_short(n, sh, words, src, info, clean, work, sdir, cfg):
+            if render_short(n, sh, words, src, info, clean, work, sdir, cfg, of=len(picks)):
                 done_shorts.append(sh)
         made += [sdir]
 
     delivered = None
+    STATUS.progress(1.0, "Transcripts, WorkDrive copy and show notes")
     if done_shorts:
         (out / "Shorts" / "All shorts - transcripts.txt").write_text(
             "\n\n----------\n\n".join(short_text(sh) for sh in done_shorts) + "\n")
@@ -837,6 +964,8 @@ def main() -> None:
     made.append(notes)
 
     log(f"Done in {(time.time() - t0) / 60:.1f} min. Everything is in:\n    {out}")
+    STATUS.set(state="done", finished=time.time(), progress=1.0, detail="",
+               shorts=len(done_shorts), workdrive=str(delivered or ""))
     for p in made:
         print(f"      • {p.name}")
     if IS_MAC:
@@ -847,4 +976,12 @@ if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
+        STATUS.set(state="failed", finished=time.time(), error="Stopped.")
         sys.exit("\nStopped.")
+    except SystemExit as exc:
+        if exc.code not in (None, 0):
+            STATUS.set(state="failed", finished=time.time(), error=str(exc.code).strip()[-600:])
+        raise
+    except BaseException as exc:
+        STATUS.set(state="failed", finished=time.time(), error=f"{type(exc).__name__}: {exc}"[-600:])
+        raise
