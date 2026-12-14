@@ -188,9 +188,9 @@ function currentHTML(r) {
       `<p class="note">You can keep using your Mac, or close this page; the work carries on. Keep the Mac awake and plugged in.</p>` +
       logHTML(r, "log-" + r.id, "Technical details");
   } else if (r.state === "done" && r.mode === "soundtest") {
-    h += `<p class="msg ok">Sound test ready: 5 versions of the same 40 seconds, all at the same volume.</p>` +
-      `<ol class="pick"><li>As recorded</li><li>Crisp (what you have now)</li><li>Classic</li><li>Natural (new)</li><li>Light touch (new)</li></ol>` +
-      `<p class="note">Listen with headphones. In the folder, select a file and press the space bar to play it. Then tell Claude which number sounds best, or if they all sound like a tunnel.</p>` +
+    h += `<p class="msg ok">Sound test ready: ${(r.choices || [1,2,3,4,5]).length} versions of the same 40 seconds, all at the same volume.</p>` +
+      `<ol class="pick">${(r.choices || ["As recorded", "Light touch (your pick)", "Light + warm", "Light + warmer", "Light + full"]).map(c => `<li>${esc(c)}</li>`).join("")}</ol>` +
+      `<p class="note">Listen with headphones. In the folder, select a file and press the space bar to play it. Then tell Claude which number sounds best.</p>` +
       `<div class="btns"><button class="primary" data-act="open" data-what="soundtest" data-id="${esc(r.id)}">Open the Sound test folder</button></div>`;
   } else if (r.state === "done") {
     const took = r.finished && r.started ? dur(r.finished - r.started) : "";

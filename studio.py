@@ -234,6 +234,25 @@ AUDIO_PROFILES = {
         "equalizer=f=400:t=q:w=1.0:g=-2",
         "equalizer=f=3000:t=q:w=1.2:g=1.5",
         "alimiter=limit=0.95:attack=5:release=80"],
+    # 1.6.1: Stephen picked "light" but found it had almost no bass. Same light cleanup plus more warmth
+    # (100-250 Hz), with the boxy 400 Hz range held at or below the raw mic. About +2.5 / +4 / +5.5 dB.
+    "light_warm": lambda nr: ["volume=PREGAIN", "highpass=f=60"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "equalizer=f=150:t=q:w=0.9:g=3.5",
+        "equalizer=f=400:t=q:w=1.2:g=-2",
+        "equalizer=f=3000:t=q:w=1.2:g=1.5",
+        "alimiter=limit=0.95:attack=5:release=80"],
+    "light_warmer": lambda nr: ["volume=PREGAIN", "highpass=f=55"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "equalizer=f=150:t=q:w=0.9:g=6",
+        "equalizer=f=400:t=q:w=1.2:g=-2.5",
+        "equalizer=f=3000:t=q:w=1.2:g=1.5",
+        "alimiter=limit=0.95:attack=5:release=80"],
+    "light_full": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "equalizer=f=140:t=q:w=0.9:g=8",
+        "equalizer=f=400:t=q:w=1.2:g=-3",
+        "equalizer=f=3000:t=q:w=1.2:g=1",
+        "highshelf=f=7000:g=-2.5",                          # softer top
+        "acompressor=threshold=-30dB:ratio=1.8:attack=20:release=250:knee=8:makeup=1.5",
+        "alimiter=limit=0.95:attack=5:release=80"],
     "original": lambda nr: [],
 }
 
@@ -252,13 +271,22 @@ def raw_loudness(src: Path, limit: float | None, dur: float | None, span=(0.0, 0
 
 
 def clean_audio(src: Path, work: Path, cfg: dict, limit: float | None, dur: float | None = None) -> Path:
-    out = work / "clean.wav"
-    if out.exists():
-        log("Audio already cleaned — reusing.")
-        return out
+    out, keyf = work / "clean.wav", work / "clean.key"
     a = cfg["audio"]
+    chain = audio_chain(a.get("profile", "classic"), a)
+    # 1.6.1: reuse only if made with the same settings (before, a new profile kept the old cached sound).
+    key = json.dumps({"profile": a.get("profile", "classic"), "chain": chain, "lufs": a["target_lufs"],
+                      "tp": a["true_peak"], "limit": limit}, sort_keys=True)
+    if out.exists() and keyf.exists() and keyf.read_text() == key:
+        log("Audio already cleaned with these settings — reusing.")
+        return out
+    if out.exists():
+        log("Sound settings changed — cleaning the audio again.")
     log(f"Audio profile: {a.get('profile', 'classic')}")
-    return _finish_audio(src, out, audio_chain(a.get("profile", "classic"), a), a, limit, dur)
+    keyf.unlink(missing_ok=True)
+    _finish_audio(src, out, chain, a, limit, dur)
+    keyf.write_text(key)
+    return out
 
 
 def _finish_audio(src: Path, out: Path, chain: list, a: dict, limit: float | None,
@@ -291,11 +319,13 @@ def _finish_audio(src: Path, out: Path, chain: list, a: dict, limit: float | Non
     return out
 
 
+# Round 2 (1.6.1): he picked Light touch in round 1 (as recorded / crisp / classic / natural / light),
+# but it lacked bass. These go from his pick to the warmest.
 SOUND_TEST = [("1 - As recorded", "original", "Your microphone with no cleanup, just set to the same volume."),
-              ("2 - Crisp (what you have now)", "crisp", "Strong noise removal, bright, tightly compressed."),
-              ("3 - Classic", "classic", "The original 1.0 cleanup."),
-              ("4 - Natural (new)", "natural", "Lighter noise removal blended with your real voice, less boxy, gentle compression."),
-              ("5 - Light touch (new)", "light", "The least processing: rumble filter, a little noise removal, a touch of clarity.")]
+              ("2 - Light touch (your pick)", "light", "Rumble filter, a little noise removal, a touch of clarity."),
+              ("3 - Light + warm", "light_warm", "Light touch with a little more bass and body."),
+              ("4 - Light + warmer", "light_warmer", "Light touch with clearly more bass and body."),
+              ("5 - Light + full", "light_full", "The most bass and body, a softer top end, very gentle levelling.")]
 
 
 def sound_test(src: Path, info: dict, out: Path, work: Path, cfg: dict, seconds: float = 40.0) -> Path:
@@ -322,7 +352,7 @@ def sound_test(src: Path, info: dict, out: Path, work: Path, cfg: dict, seconds:
         f"The same {length:.0f} seconds (from {mmss(start)}) in {len(SOUND_TEST)} versions, all at the same volume.\n\n"
         "Listen with headphones or good speakers. Select a file and press the space bar to play it.\n\n"
         + "\n".join(f"{l}: {d}" for l, _, d in SOUND_TEST)
-        + "\n\nTell Claude which number sounds best (or if they all sound like a tunnel).\n")
+        + "\n\nTell Claude which number sounds best.\n")
     return tdir
 
 
@@ -999,7 +1029,8 @@ def main() -> None:
         STATUS.step(1)
         tdir = sound_test(src, info, out, work, cfg)
         log(f"Sound test ready in {(time.time() - t0) / 60:.1f} min:\n    {tdir}")
-        STATUS.set(state="done", finished=time.time(), progress=1.0, detail="", soundtest=str(tdir))
+        STATUS.set(state="done", finished=time.time(), progress=1.0, detail="", soundtest=str(tdir),
+                   choices=[l[4:] for l, _, _ in SOUND_TEST])
         if IS_MAC:
             subprocess.run(["open", str(tdir)])
         return

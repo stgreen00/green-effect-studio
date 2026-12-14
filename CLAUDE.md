@@ -50,8 +50,15 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - **Sound test:** `studio.py VIDEO --sound-test` (or **Test sound options** in the progress window, which spawns `run.sh` with `GES_STUDIO_ARGS=--sound-test`) writes `<video> - Studio/Sound test/` with the same 40 s (from 35% in) in each profile, all two-pass loudnormed to -16 LUFS: 1 As recorded (`original`), 2 Crisp, 3 Classic, 4 Natural, 5 Light touch, plus `Read me.txt`. About a minute.
 - **Profiles** live in `AUDIO_PROFILES`. New `natural` (afftdn nr10 + arnndn mix 0.6 blended, -3.5 dB at 400 Hz, gentle 2.5:1 compression) and `light` (highpass, arnndn mix 0.4, small EQ, limiter). Both start with `volume=PREGAIN`: `_finish_audio` measures raw loudness and brings the voice to -23 LUFS first, so level-sensitive stages behave the same at any mic level. `crisp`'s gate and compressor are level-dependent (that's why it suited the Riverside test file but not a Mac recording); left unchanged because it's his current pick.
 - Lab finding (synthetic echoey speech): no ffmpeg filter removes room echo; a downward expander moved the between-word echo by under 0.5 dB, so none was added. If all 5 versions sound like a tunnel, the fix is the mic (closer, or a USB/lav mic) and the room (soft furnishings), not the filters.
-- **Default is still `crisp`.** When he picks one, make it the default by changing `audio.profile` in `config.default.json` (his config.json has no `profile` key).
+- Default stayed `crisp` until he picked by ear (see 1.6.1).
 - **Logo:** the black box behind the logo on the captioned episode is gone. The logo PNG is transparent; it's overlaid at the same size and spot (`m + pad`).
+
+## 1.6.1 (14 Dec 2026): light is the default, warmer versions, audio cache fix
+- Round 1 sound test: Stephen picked **5 Light touch**, but "it sounds very light, almost no bass". Measured: `light` sits about 1 dB below his raw mic at 60-250 Hz and 2 dB below at 250-500 Hz.
+- **Default is now `light`** (`config.default.json`; his config.json has no `profile`).
+- New profiles `light_warm`, `light_warmer`, `light_full`: same light cleanup plus a peaking boost at 140-150 Hz (about +2.5 / +4 / +5.5 dB at 120-250 Hz vs `light`), with 400 Hz cut so 250-500 Hz (the boxy "tunnel" range) stays at or below the raw mic. `light_full` adds a softer top (highshelf 7 kHz -2.5) and very gentle 1.8:1 compression.
+- **Sound test is now round 2:** 1 As recorded, 2 Light touch (his pick), 3 Light + warm, 4 Light + warmer, 5 Light + full. The labels go into the status file (`choices`) and the progress page lists them from there. When he picks, set `audio.profile` in `config.default.json` to that profile.
+- **Bug fixed:** `clean_audio` reused `.work/clean.wav` even after the profile changed. It now writes `.work/clean.key` (profile, filter chain, loudness target, preview limit) and redoes the audio when the key differs or is missing.
 
 ## Testing (Linux container)
 - Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.
