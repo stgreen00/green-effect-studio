@@ -273,6 +273,36 @@ AUDIO_PROFILES = {
         "equalizer=f=400:t=q:w=1.4:g=-6",
         "highshelf=f=4500:g=-5",
         "alimiter=limit=0.95:attack=5:release=80"],
+    # 1.6.3: round 3 he picked "deepest", "still a little bit more bass". On top of deepest, measured at
+    # 60-120 Hz: about +2.5 / +5.5 / +9 dB; deepest_low puts the extra lower (90 Hz, chest) and less at 120-250.
+    "deepest_3": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "volume=-6dB",                                      # headroom for the bass boost (loudnorm restores the level)
+        "lowshelf=f=220:g=15",
+        "equalizer=f=100:t=q:w=1:g=3",
+        "equalizer=f=400:t=q:w=1.4:g=-6.5",
+        "highshelf=f=4500:g=-5",
+        "alimiter=limit=0.95:attack=5:release=80"],
+    "deepest_6": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "volume=-6dB",                                      # headroom for the bass boost (loudnorm restores the level)
+        "lowshelf=f=220:g=18",
+        "equalizer=f=100:t=q:w=1:g=4",
+        "equalizer=f=400:t=q:w=1.4:g=-8",
+        "highshelf=f=4500:g=-5.5",
+        "alimiter=limit=0.95:attack=5:release=80"],
+    "deepest_9": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "volume=-6dB",                                      # headroom for the bass boost (loudnorm restores the level)
+        "lowshelf=f=220:g=21",
+        "equalizer=f=100:t=q:w=1:g=5",
+        "equalizer=f=400:t=q:w=1.4:g=-9.5",
+        "highshelf=f=4500:g=-6",
+        "alimiter=limit=0.95:attack=5:release=80"],
+    "deepest_low": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "volume=-6dB",                                      # headroom for the bass boost (loudnorm restores the level)
+        "lowshelf=f=220:g=14",
+        "equalizer=f=90:t=q:w=1:g=7",
+        "equalizer=f=400:t=q:w=1.4:g=-6.5",
+        "highshelf=f=4500:g=-5",
+        "alimiter=limit=0.95:attack=5:release=80"],
     # Deep plus radio-style levelling: fuller and more even, consonants a bit more forward.
     "radio": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
         "lowshelf=f=200:g=9",
@@ -347,13 +377,13 @@ def _finish_audio(src: Path, out: Path, chain: list, a: dict, limit: float | Non
     return out
 
 
-# Round 1 (1.6.0) he picked light over crisp/classic/natural. Round 2 (1.6.1) light_warm/warmer/full
-# "all sound the same". Round 3 (1.6.2): his current sound, then much bigger steps of bass and depth.
-SOUND_TEST = [("1 - Light touch (what you have now)", "light", "Your current sound, for comparison."),
-              ("2 - Deep", "deep", "Clearly more bass, slightly darker top end."),
-              ("3 - Deeper", "deeper", "Much more bass and depth."),
-              ("4 - Deepest", "deepest", "The most bass and the darkest top end."),
-              ("5 - Radio voice", "radio", "Deep, plus radio-style levelling: fuller and more even.")]
+# Round 1 (1.6.0) light beat crisp/classic/natural. Round 2 (1.6.1) light_warm/warmer/full "all the same".
+# Round 3 (1.6.2) deepest won, "a little bit more bass". Round 4 (1.6.3): deepest, then more.
+SOUND_TEST = [("1 - Deepest (what you have now)", "deepest", "Your current sound, for comparison."),
+              ("2 - Deepest + a little", "deepest_3", "A little more bass than Deepest."),
+              ("3 - Deepest + more", "deepest_6", "Clearly more bass than Deepest."),
+              ("4 - Deepest + most", "deepest_9", "The most bass."),
+              ("5 - Deepest + chest", "deepest_low", "More of the lowest bass (chest), without more boom in the middle.")]
 
 
 def sound_test(src: Path, info: dict, out: Path, work: Path, cfg: dict, seconds: float = 40.0) -> Path:

@@ -66,6 +66,11 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - **Sound test round 3:** 1 Light touch (current default), 2 Deep, 3 Deeper, 4 Deepest, 5 Radio voice. The page and Read me now say to use headphones, not laptop speakers.
 - Default is still `light`. When he picks, set `audio.profile` in `config.default.json`. If even `deepest` isn't deep enough, the mic is the limit (built-in mics pick up little below about 150 Hz): suggest a dynamic USB mic close to the mouth, or ask before trying pitch-shifting (it changes his voice).
 
+## 1.6.3 (14 Dec 2026): deepest is the default, sound test round 4
+- Round 3: "Option 4 definitely sounds better. We still need a little bit more bass." **Default is now `deepest`** (`config.default.json`).
+- New profiles `deepest_3`, `deepest_6`, `deepest_9` (about +2.5 / +5.5 / +9 dB at 60-120 Hz on top of `deepest`, with a deeper 400 Hz cut so the boxy range grows by at most about 2 dB) and `deepest_low` (extra bass at 90 Hz, "chest", less at 120-250). They start with `volume=-6dB` after PREGAIN: with +18-21 dB shelves the pre-limiter peaks reached 0 dBFS, so the headroom keeps the limiter from pumping. Loudnorm sets the level afterwards.
+- **Sound test round 4:** 1 Deepest (current), 2 Deepest + a little, 3 Deepest + more, 4 Deepest + most, 5 Deepest + chest. He expects this to be the last round. When he picks, set `audio.profile` in `config.default.json` and give the Sound test a final list (or leave round 4).
+
 ## Testing (Linux container)
 - Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.
 - Run `python3 studio.py VIDEO --preview 150` for a quick end-to-end check. Use `--shorts-only` or `--episode-only` to re-render one part.
