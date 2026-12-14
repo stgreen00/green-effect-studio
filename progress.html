@@ -239,7 +239,7 @@ function render(data) {
   const queued = runs.filter((r) => r.state === "queued").sort((a, b) => a.queued - b.queued);
   const current = running || queued[0] || runs[0];
   if (!current) {
-    $("#main").innerHTML = `<div class="empty"><b>Nothing running</b>Drag a recording onto <strong>Green Effect Studio</strong> on your Desktop. Its progress shows here.</div>`;
+    $("#main").innerHTML = `<div class="empty"><b>Nothing running</b>Drag a recording onto <strong>Green Effect Studio</strong> in your Dock or Applications folder. Its progress shows here.</div>`;
     document.title = "Green Effect Studio";
     return;
   }

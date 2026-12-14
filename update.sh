@@ -36,6 +36,6 @@ if [ "$old_req" != "$(shasum < "$DEST/requirements.txt")" ]; then
   VIRTUAL_ENV="$DEST/.venv" "$BIN/uv" pip install --quiet --upgrade -r "$DEST/requirements.txt"
 fi
 if [ "$old_app" != "$(shasum < "$DEST/droplet.applescript")" ]; then
-  bash "$DEST/make_app.sh"
+  bash "$DEST/make_app.sh" >/dev/null 2>&1   # the app is a fixed launcher since 1.7.1, so this is rare
 fi
 echo "updated ${local_v:-unknown} -> ${remote_v}"

@@ -62,9 +62,12 @@ echo "Downloading the transcription model (about 1.6 GB, one time only)…"
 "$DEST/.venv/bin/python" -c "from huggingface_hub import snapshot_download; snapshot_download('mlx-community/whisper-large-v3-turbo')" \
   || fail "Couldn't download the transcription model. Check your internet and double-click the installer again."
 
-say "5/6  Desktop app"
-bash "$DEST/make_app.sh" || fail "Couldn't create the desktop app."
-echo "Created '$APPNAME' on your Desktop."
+say "5/6  The app (in your Applications folder)"
+echo "If your Mac asks to let Terminal update or delete other apps, click Allow."
+APPPATH="$(bash "$DEST/make_app.sh")"
+[ -n "$APPPATH" ] || fail "Couldn't create the app in your Applications folder."
+echo "'$APPNAME' is in $(dirname "$APPPATH"). Drag it onto your Dock if you like."
+open -R "$APPPATH" >/dev/null 2>&1 || true
 
 say "6/6  Claude (picks your shorts + writes show notes — uses your Claude subscription)"
 CLAUDE="$(command -v claude || true)"
@@ -88,10 +91,10 @@ display dialog "Last step: sign in to Claude (one time).
 
 A Claude window will open. Press Return to accept each choice, then sign in on the web page that opens. When it says you're signed in, close that window.
 
-After that, drag a video onto '$APPNAME' on your Desktop." with title "$APPNAME" buttons {"Sign in to Claude"} default button 1
+After that, drag a video onto '$APPNAME' (in your Applications folder or Dock)." with title "$APPNAME" buttons {"Sign in to Claude"} default button 1
 tell application "Terminal" to do script "'$CLAUDE'"
 EOF
 else
-  osascript -e "display dialog \"Installed! Future updates install themselves.\n\nDrag a recording onto '$APPNAME' on your Desktop, or double-click it to pick one.\" with title \"$APPNAME\" buttons {\"Great\"} default button 1" >/dev/null 2>&1
+  osascript -e "display dialog \"Installed! Future updates install themselves.\n\n'$APPNAME' is in your Applications folder (a Finder window shows it). Drag it onto your Dock, then drop a recording on it or click it.\" with title \"$APPNAME\" buttons {\"Great\"} default button 1" >/dev/null 2>&1
 fi
 echo "You can close this window."

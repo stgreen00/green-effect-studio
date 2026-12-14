@@ -1,24 +1,25 @@
--- Green Effect Studio: drop videos on the icon, or double-click to pick one or check progress.
--- Work happens in the background; a progress window opens in your browser.
+-- Green Effect Studio app (1.7.1). This app is a fixed launcher: it never needs rebuilding.
+-- What it does lives in ~/GreenEffectStudio/launcher.applescript, which updates replace safely.
+-- Do not change this file unless you must: a change makes every Mac rebuild its app.
 on run
-	set choice to button returned of (display dialog "Make an episode, or check on the one that's running?" with title "Green Effect Studio" buttons {"Show progress", "Pick a video…"} default button 2)
-	if choice is "Show progress" then
-		do shell script "nohup bash ~/GreenEffectStudio/run.sh >/dev/null 2>&1 &"
-	else
-		set theFiles to choose file with prompt "Pick your podcast recording" of type {"public.movie"} with multiple selections allowed
-		processFiles(theFiles)
-	end if
+	launch({})
 end run
 
 on open theFiles
-	processFiles(theFiles)
+	launch(theFiles)
 end open
 
-on processFiles(theFiles)
-	set cmd to "bash ~/GreenEffectStudio/run.sh"
-	repeat with f in theFiles
-		set cmd to cmd & " " & quoted form of (POSIX path of f)
-	end repeat
-	-- run.sh opens the progress window in the browser within a few seconds.
-	do shell script "nohup " & cmd & " >/dev/null 2>&1 &"
-end processFiles
+on launch(theFiles)
+	set src to (POSIX path of (path to home folder)) & "GreenEffectStudio/launcher.applescript"
+	try
+		run script (POSIX file src) with parameters {theFiles}
+	on error errMsg number errNum
+		if errNum is -128 then return
+		-- Fallback if the launcher script can't run: start the studio directly (no files = progress window).
+		set cmd to "nohup bash ~/GreenEffectStudio/run.sh"
+		repeat with f in theFiles
+			set cmd to cmd & " " & quoted form of (POSIX path of f)
+		end repeat
+		do shell script cmd & " >/dev/null 2>&1 &"
+	end try
+end launch

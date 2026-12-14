@@ -11,7 +11,7 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - New settings go in `config.default.json`. `studio.py` deep-merges his `config.json` over the defaults, so new keys get default values automatically. Never rename or remove a key without handling old configs.
 - Retired keys, ignored on purpose because old configs still hold the old defaults: `shorts.count_max` (replaced by `shorts_cap` + `minutes_per_short`) and `episode.max_height` (replaced by `captioned_max_height`). To change a default that users' old `config.json` files already contain, introduce a new key instead.
 - If `requirements.txt` changes, the updater runs `uv pip install -r requirements.txt`.
-- If `droplet.applescript` changes, the updater rebuilds the desktop app via `make_app.sh`.
+- If `droplet.applescript` changes, the updater rebuilds the app via `make_app.sh`. Since 1.7.1 that file is a fixed launcher: **don't change it**. Change `launcher.applescript` instead (read fresh on every launch).
 
 ## Hard rules
 - **macOS ships bash 3.2.** No bash 4+ features: no associative arrays, `${var,,}`, `mapfile` or `&>>`. Always write `${var}` when a variable is followed by non-ASCII text (`"${tool}…"`). `$tool…` broke the installer once.
@@ -29,7 +29,8 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 | `progress.py` / `progress.html` | Progress window (1.5.0): stdlib web server on 127.0.0.1:8765 (next free port up to 8775, saved in `logs/status/server.port`). `studio.py` writes `logs/status/<id>.json` (`Status` class, `GES_STATUS`); the page polls `/api/runs`. Buttons: open folder/log, Try again. Stops itself after 45 idle minutes. |
 | `lab.html` | Sound lab tab (1.7.0): live sliders over two tracks of one minute, saves his sound. See 1.7.0. |
 | `update.sh` | Self-updater (see above). |
-| `make_app.sh` / `droplet.applescript` | The drop-target app on the Desktop. |
+| `make_app.sh` / `droplet.applescript` | The app, in the Applications folder since 1.7.1 (never the Desktop). `droplet.applescript` is a fixed launcher that runs `launcher.applescript` with `run script`. See 1.7.1. |
+| `launcher.applescript` | What the app does: the Show progress / Pick a video dialog, then `run.sh`. Plain ASCII. Updated like any other file. |
 | `assets/` | Logo, OFL fonts, RNNoise model `sh.rnnn`, YuNet face model. |
 
 ## 1.4.0 (27 Nov 2026): clean shorts, transcripts, WorkDrive, crisp audio option
@@ -86,6 +87,13 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - **Save** (`/api/savesound` → `studio.py VIDEO --save-sound JSON`): writes his `config.json` `audio.profile="custom"`, `custom`, `target` (band levels vs 1-2 kHz of his sound on that clip) and `ref_noise`. Backs up to `config.before-sound-lab.json` once. **Remake** (`/api/remake`) reruns the video normally (transcript and plan are reused; the audio cache key changes).
 - **Recommendation** (`recommend_sound`): with a saved `target`, each new recording is measured and the EQ sliders are moved (4 damped iterations, at most ±6 dB from his saved sliders) until its bands match; noise removal follows the noise floor (±0.3 at most). Without a target it just uses his sliders. Runs in step 1 of every episode; notes go to the log, `.work/sound.json` and the status (`sound`, `sound_notes`, shown on the Done card).
 - Round-5 sound test (chest_clear… profiles) still exists; the lab supersedes it.
+
+## 1.7.1 (14 Dec 2026): app lives in Applications, never rebuilt
+- Found: double-clicking his app went straight to the file picker (the 1.2 behaviour), so no Show progress. He keeps the app in Applications and on his Dock, not the Desktop. Each droplet change made `make_app.sh` build a new copy on the Desktop, which he never used.
+- **`droplet.applescript` is now a fixed launcher**: `on run`/`on open` call `run script (POSIX file "~/GreenEffectStudio/launcher.applescript") with parameters {files}`. Error -128 (Cancel) is ignored; any other error falls back to `run.sh` with the files (no files = progress window). Dialogs run inside the app, so they come to the front.
+- **`make_app.sh`** compiles to a temp folder, then refreshes every existing copy in `/Applications` and `~/Applications` in place (`rsync --delete` into the same folder, so Dock icons keep working). If there is none, it creates one in `/Applications` (or `~/Applications` if that isn't writable). It removes an old copy from `~/Desktop` (only if it is an osacompile applet), prints the path, and logs to `logs/app.log`.
+- Rollout: his 1.7.0 updater sees `droplet.applescript` change and runs the new `make_app.sh` in the background. If macOS blocks changing an app in Applications (App Management), he runs `~/GreenEffectStudio/Install.command` once. From Terminal, macOS asks to allow it.
+- Untested on a real Mac from here (there's no osacompile on Linux). `make_app.sh` was tested with stub osacompile/sips/iconutil in a fake HOME.
 
 ## Testing (Linux container)
 - Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.
