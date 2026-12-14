@@ -113,6 +113,46 @@ def busy() -> bool:
     return any(r.get("state") in ("running", "queued") for r in runs())
 
 
+# ───────────────────────── sound lab ─────────────────────────
+
+LAB_LOCK = threading.Lock()
+
+
+def lab_run(rid: str) -> dict:
+    """The run the Sound lab works on: the one asked for, else the newest with a video still there."""
+    cands = [STATUS_DIR / f"{rid}.json"] if rid else sorted(STATUS_DIR.glob("*.json"),
+                                                            key=lambda p: p.stat().st_mtime, reverse=True)
+    for p in cands:
+        d = read_json(p)
+        if d.get("video") and os.path.exists(d["video"]) and d.get("out"):
+            d["id"] = p.stem
+            return d
+    return {}
+
+
+def studio(args: list, timeout: int = 600) -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if k not in ("GES_STATUS", "GES_IDS", "GES_STUDIO_ARGS")}
+    bin_dir = APP / "bin"
+    if (bin_dir / "ffmpeg").exists():
+        env.setdefault("GES_FFMPEG", str(bin_dir / "ffmpeg"))
+        env.setdefault("GES_FFPROBE", str(bin_dir / "ffprobe"))
+    return subprocess.run([sys.executable, str(APP / "studio.py"), *args], env=env, capture_output=True,
+                          text=True, timeout=timeout)
+
+
+def lab_info(rid: str) -> tuple[dict, int]:
+    d = lab_run(rid)
+    if not d:
+        return {"error": "Drop a video on the app first. The Sound lab works on your latest episode."}, 404
+    with LAB_LOCK:
+        r = studio([d["video"], "--out", d["out"], "--sound-lab"])
+    if r.returncode:
+        return {"error": "Couldn't prepare the sound lab.", "log": (r.stdout + r.stderr)[-1500:]}, 500
+    info = read_json(Path(d["out"]) / "Sound lab" / "lab.json")
+    info["id"] = d["id"]
+    return info, 200
+
+
 # ───────────────────────── web server ─────────────────────────
 
 LAST_POLL = 0.0
@@ -146,6 +186,18 @@ class Handler(BaseHTTPRequestHandler):
             LAST_POLL = time.time()
             ver = (APP / "VERSION").read_text().strip() if (APP / "VERSION").exists() else ""
             return self.send_json({"runs": runs(), "now": time.time(), "version": ver})
+        if path in ("/lab", "/lab.html"):
+            return self.send(200, (APP / "lab.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/api/lab":
+            q = dict(kv.partition("=")[::2] for kv in (self.path.split("?", 1) + [""])[1].split("&") if kv)
+            info, code = lab_info(os.path.basename(q.get("id", "")))
+            return self.send_json(info, code)
+        if path.startswith("/api/labaudio/"):
+            rid, _, kind = path[len("/api/labaudio/"):].partition("/")
+            d = lab_run(os.path.basename(rid)) if rid else {}
+            f = Path(d.get("out", "/nonexistent")) / "Sound lab" / f"{kind}"
+            if kind in ("original.wav", "voice.wav") and f.is_file():
+                return self.send(200, f.read_bytes(), "audio/wav")
         if path in ("/", "/index.html"):
             return self.send(200, (APP / "progress.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/logo.png":
@@ -181,7 +233,16 @@ class Handler(BaseHTTPRequestHandler):
                 subprocess.run(cmd, capture_output=True)
                 return self.send_json({"ok": True})
             return self.send_json({"error": "That file isn't there any more."}, 404)
-        if path in ("/api/retry", "/api/soundtest") and d:
+        if path == "/api/savesound" and d:
+            sound = body.get("sound")
+            if not isinstance(sound, dict):
+                return self.send_json({"error": "bad request"}, 400)
+            with LAB_LOCK:
+                r = studio([d["video"], "--out", d["out"], "--save-sound", json.dumps(sound)])
+            if r.returncode:
+                return self.send_json({"error": "Couldn't save your sound.", "log": (r.stdout + r.stderr)[-1500:]}, 500)
+            return self.send_json({"ok": True})
+        if path in ("/api/retry", "/api/soundtest", "/api/remake") and d:
             if busy():
                 return self.send_json({"error": "Wait until the current video is finished."}, 409)
             video = d.get("video")

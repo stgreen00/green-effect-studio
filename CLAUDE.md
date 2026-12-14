@@ -27,6 +27,7 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 | `Install.command` | Double-click installer: copies the app to `~/GreenEffectStudio`, downloads ffmpeg and uv, sets up Python, downloads the whisper model, builds the desktop app, checks Claude. |
 | `run.sh` | Run by the desktop app in the background: queue the videos, open the progress window, auto-update, then process each video, with notifications and an error dialog. |
 | `progress.py` / `progress.html` | Progress window (1.5.0): stdlib web server on 127.0.0.1:8765 (next free port up to 8775, saved in `logs/status/server.port`). `studio.py` writes `logs/status/<id>.json` (`Status` class, `GES_STATUS`); the page polls `/api/runs`. Buttons: open folder/log, Try again. Stops itself after 45 idle minutes. |
+| `lab.html` | Sound lab tab (1.7.0): live sliders over two tracks of one minute, saves his sound. See 1.7.0. |
 | `update.sh` | Self-updater (see above). |
 | `make_app.sh` / `droplet.applescript` | The drop-target app on the Desktop. |
 | `assets/` | Logo, OFL fonts, RNNoise model `sh.rnnn`, YuNet face model. |
@@ -78,11 +79,20 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - **Sound test round 5:** 1 Deepest + chest (current), 2 Chest + clear, 3 Chest + clearer, 4 Chest + forward, 5 Chest + forward, less room.
 - If he still hears a tunnel after this, it's the room echo in the recording. Filters can't remove it: suggest a mic closer to his mouth (USB dynamic or lav) and soft furnishings, or ask before adding an AI de-reverb tool.
 
+## 1.7.0 (14 Dec 2026): Sound lab + recommended sound per recording
+- Stephen asked for "an app with an audio equalizer" to play with bass, treble, voice vs background, and for the app to "recommend the audio changes as soon as I import the clip" while he can still hear the original.
+- **`custom` profile is the default** (`config.default.json` → `audio.profile: "custom"`, `audio.custom` = 8 sliders). `custom_chain()` in `studio.py`: PREGAIN, highpass 50, arnndn mix = 1 - `bg`, -6 dB headroom, peaking 90 Hz (`deep`), lowshelf 220 S=1 (`bass`), peaking 400 Q1.4 (`boxy`), 700 Q1.2 (`cupped`), 3 kHz Q1.2 (`presence`), highshelf 7 kHz S=1 (`treble`), acompressor ratio 1+3·`level` (only if > 0), limiter. Default sliders were fitted with the matcher to `deepest_low` (his round-4 pick) within 0.5 dB.
+- **Sound lab** (`lab.html`, tab in the progress window, `/lab?id=<run>`): `studio.py VIDEO --sound-lab` writes `<Studio>/Sound lab/original.wav` (arnndn mix 0) and `voice.wav` (mix 1), one minute from 35%, plus `lab.json` (recommended, notes, presets, ranges). arnndn's mix is exactly m·voice + (1-m)·original (checked: zero error), so the page blends the two tracks live. The Web Audio chain matches ffmpeg within 0.1 dB per band (Playwright test: `window.__render(settings)` vs ffmpeg on the same tracks; only a 6 ms compressor lookahead). Levelling uses DynamicsCompressor, so it's close rather than exact. Original / Recommended / My settings are all played at -20 LUFS (offline render + BS.1770 K-weighting in JS) so louder never wins.
+- **Save** (`/api/savesound` → `studio.py VIDEO --save-sound JSON`): writes his `config.json` `audio.profile="custom"`, `custom`, `target` (band levels vs 1-2 kHz of his sound on that clip) and `ref_noise`. Backs up to `config.before-sound-lab.json` once. **Remake** (`/api/remake`) reruns the video normally (transcript and plan are reused; the audio cache key changes).
+- **Recommendation** (`recommend_sound`): with a saved `target`, each new recording is measured and the EQ sliders are moved (4 damped iterations, at most ±6 dB from his saved sliders) until its bands match; noise removal follows the noise floor (±0.3 at most). Without a target it just uses his sliders. Runs in step 1 of every episode; notes go to the log, `.work/sound.json` and the status (`sound`, `sound_notes`, shown on the Done card).
+- Round-5 sound test (chest_clear… profiles) still exists; the lab supersedes it.
+
 ## Testing (Linux container)
 - Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.
 - Run `python3 studio.py VIDEO --preview 150` for a quick end-to-end check. Use `--shorts-only` or `--episode-only` to re-render one part.
 - Check the bash files with `bash -n` and make sure there are no `$var` + non-ASCII sequences.
 - Sound test: `python3 studio.py VIDEO --sound-test`; check each WAV is about -16 LUFS with `ffmpeg -af ebur128`.
+- Sound lab: `python3 studio.py VIDEO --sound-lab`, then serve `progress.py` from a fake-HOME copy and drive `/lab?id=` with Playwright; compare `window.__render(s)` with ffmpeg (amerge + pan blend of the two tracks + the EQ part of `custom_chain`).
 - In a fake-HOME test, replace `update.sh` with `exit 0`: buttons in the progress window start `run.sh` without `GES_UPDATED`.
 - `run.sh` + the progress window can be tested against a fake HOME, with stub `caffeinate`, `osascript` and `open` on PATH and `GES_UPDATED=1` (otherwise the updater installs `main` over the test copy). Screenshot the page with Playwright.
 - The updater can be tested against a fake HOME. Keep its offline behaviour intact: no network means a silent no-op.

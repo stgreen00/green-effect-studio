@@ -377,7 +377,16 @@ def raw_loudness(src: Path, limit: float | None, dur: float | None, span=(0.0, 0
 def clean_audio(src: Path, work: Path, cfg: dict, limit: float | None, dur: float | None = None) -> Path:
     out, keyf = work / "clean.wav", work / "clean.key"
     a = cfg["audio"]
-    chain = audio_chain(a.get("profile", "classic"), a)
+    if a.get("profile") == "custom":
+        STATUS.progress(0.0, "Checking this recording and picking the sound")
+        rec, notes = recommend_sound(src, probe(src), a)
+        for n in notes:
+            log(f"Sound: {n}")
+        (work / "sound.json").write_text(json.dumps({"sound": rec, "notes": notes}))
+        STATUS.set(sound=rec, sound_notes=notes)
+        chain = custom_chain(rec, a.get("noise_reduction", True))
+    else:
+        chain = audio_chain(a.get("profile", "classic"), a)
     # 1.6.1: reuse only if made with the same settings (before, a new profile kept the old cached sound).
     key = json.dumps({"profile": a.get("profile", "classic"), "chain": chain, "lufs": a["target_lufs"],
                       "tp": a["true_peak"], "limit": limit}, sort_keys=True)
@@ -458,6 +467,184 @@ def sound_test(src: Path, info: dict, out: Path, work: Path, cfg: dict, seconds:
         + "\n".join(f"{l}: {d}" for l, _, d in SOUND_TEST)
         + "\n\nTell Claude which number sounds best.\n")
     return tdir
+
+
+# ───────────────────────── sound lab (1.7.0) ─────────────────────────
+# "custom" profile: one fixed chain driven by 8 sliders. The Sound lab page (lab.html) runs the very same
+# chain live in the browser (Web Audio biquads use the same formulas as ffmpeg's), so what he hears there is
+# what the episode gets. Background noise is a blend of two tracks: arnndn's mix=m output is exactly
+# m*voice + (1-m)*original, so bg = 1 - mix.
+SLIDERS = {"bg": (0.0, 1.0), "deep": (-6.0, 15.0), "bass": (-6.0, 18.0), "boxy": (-12.0, 6.0),
+           "cupped": (-12.0, 6.0), "presence": (-6.0, 12.0), "treble": (-10.0, 10.0), "level": (0.0, 1.0)}
+# Band each EQ slider mostly moves, for matching a new recording to his saved sound (dB vs 1-2 kHz).
+MATCH_BANDS = [("deep", 60, 120), ("bass", 120, 250), ("boxy", 250, 500), ("cupped", 500, 1000),
+               ("presence", 2000, 5000), ("treble", 5000, 10000)]
+MATCH_RANGE = 6.0      # recommendations stay within ±6 dB of his saved sliders
+LAB_SECONDS = 60.0
+SOUND_PRESETS = {      # starting points on the lab page; chest fitted to deepest_low within 0.5 dB (matcher)
+    "Deepest + chest": {"bg": 0.6, "deep": 5.5, "bass": 13.5, "boxy": -4.7, "cupped": 1, "presence": -1.1, "treble": -6.7, "level": 0},
+    "Chest + clear": {"bg": 0.6, "deep": 5.5, "bass": 13.5, "boxy": -4.7, "cupped": -2, "presence": 1.9, "treble": -3.2, "level": 0},
+    "Chest + clearer": {"bg": 0.6, "deep": 5.5, "bass": 13.5, "boxy": -4.7, "cupped": -3.5, "presence": 3.9, "treble": -0.7, "level": 0},
+    "Chest + forward": {"bg": 0.6, "deep": 5.5, "bass": 13.5, "boxy": -4.7, "cupped": -3.5, "presence": 3.9, "treble": -0.7, "level": 0.5},
+    "Light touch": {"bg": 0.6, "deep": 0, "bass": 0, "boxy": -2, "cupped": 0, "presence": 1.5, "treble": 0, "level": 0},
+}
+
+
+def clamp_sound(s: dict | None, around: dict | None = None) -> dict:
+    s = s or {}
+    out = {}
+    for k, (lo, hi) in SLIDERS.items():
+        try:
+            v = float(s.get(k, 0.6 if k == "bg" else 0.0))
+        except (TypeError, ValueError):
+            v = 0.0
+        if around is not None and k in dict((b[0], 1) for b in MATCH_BANDS):
+            v = max(around[k] - MATCH_RANGE, min(around[k] + MATCH_RANGE, v))
+        out[k] = round(max(lo, min(hi, v)), 2)
+    return out
+
+
+def custom_chain(s: dict, nr: bool = True) -> list:
+    s = clamp_sound(s)
+    ch = ["volume=PREGAIN", "highpass=f=50"]
+    if nr:
+        ch.append(f"arnndn=m=sh.rnnn:mix={1 - s['bg']:.3f}")
+    ch += ["volume=-6dB",                                   # headroom for bass boosts
+           f"equalizer=f=90:t=q:w=1:g={s['deep']}",
+           f"lowshelf=f=220:t=s:w=1:g={s['bass']}",
+           f"equalizer=f=400:t=q:w=1.4:g={s['boxy']}",
+           f"equalizer=f=700:t=q:w=1.2:g={s['cupped']}",
+           f"equalizer=f=3000:t=q:w=1.2:g={s['presence']}",
+           f"highshelf=f=7000:t=s:w=1:g={s['treble']}"]
+    if s["level"] > 0.005:
+        ch.append(f"acompressor=threshold=-26dB:ratio={1 + 3 * s['level']:.2f}:attack=10:release=150:knee=6")
+    return ch + ["alimiter=limit=0.95:attack=5:release=80"]
+
+
+def _pcm(src: Path, chain: list, start: float | None = None, length: float | None = None) -> "np.ndarray":
+    import numpy as np
+    cut = (["-ss", f"{start:.2f}"] if start is not None else []) + (["-t", f"{length:.2f}"] if length else [])
+    r = subprocess.run([FFMPEG, "-v", "error", *cut, "-i", str(src), "-vn", "-ac", "1", "-ar", "48000",
+                        *(["-af", ",".join(chain)] if chain else []), "-f", "f32le", "-"],
+                       cwd=MODELS, capture_output=True)
+    if r.returncode:
+        raise SystemExit(f"ffmpeg failed: {r.stderr.decode(errors='replace')[-400:]}")
+    return np.frombuffer(r.stdout, np.float32)
+
+
+def _analyse(x) -> tuple[list, float]:
+    """Speech spectrum (dB per match band vs 1-2 kHz) and the noise floor (quiet frames vs speech, dB)."""
+    import numpy as np
+    F = 2048
+    n = len(x) // F
+    if n < 8:
+        return [0.0] * len(MATCH_BANDS), -60.0
+    fr = x[: n * F].reshape(n, F)
+    lev = 10 * np.log10((fr ** 2).mean(1) + 1e-12)
+    loud = lev > np.percentile(lev, 95) - 20
+    P = (np.abs(np.fft.rfft(fr[loud] * np.hanning(F), axis=1)) ** 2).mean(0)
+    f = np.fft.rfftfreq(F, 1 / 48000)
+    band = lambda a, b: 10 * np.log10(P[(f >= a) & (f < b)].sum() + 1e-12)
+    ref = band(1000, 2000)
+    noise = float(np.percentile(lev, 10) - np.percentile(lev[loud], 50))
+    return [round(float(band(a, b) - ref), 2) for _, a, b in MATCH_BANDS], round(noise, 2)
+
+
+def _lab_window(info: dict) -> tuple[float, float]:
+    dur = info["duration"]
+    length = min(LAB_SECONDS, dur)
+    return max(0.0, min(dur * 0.35, dur - length)), length
+
+
+def _pregain_cut(src: Path, start: float, length: float) -> str:
+    err = ff(["-ss", f"{start:.2f}", "-t", f"{length:.2f}", "-i", src, "-vn", "-af", "loudnorm=print_format=json",
+              "-f", "null", "-"], capture=True)
+    v = float(json.loads(err[err.rfind("{"): err.rfind("}") + 1])["input_i"])
+    v = v if v > -70 else -23.0
+    return f"{max(-30.0, min(30.0, -23.0 - v)):.1f}dB"
+
+
+def recommend_sound(src: Path, info: dict, a: dict) -> tuple[dict, list]:
+    """His saved sliders, adjusted so this recording comes out like the one he tuned them on."""
+    base = clamp_sound(a.get("custom"))
+    target, ref_noise = a.get("target"), a.get("ref_noise")
+    nr = a.get("noise_reduction", True)
+    if not (target or ref_noise is not None):
+        return base, ["Your current sound. Save your own in the Sound lab and every new recording gets checked and matched to it."]
+    start, length = _lab_window(info)
+    pg = _pregain_cut(src, start, length)
+    sub = lambda ch: [c.replace("PREGAIN", pg) for c in ch]
+    s, notes = dict(base), []
+    _, noise = _analyse(_pcm(src, sub(["volume=PREGAIN", "highpass=f=50"]), start, length))
+    if nr and ref_noise is not None:
+        want = base["bg"] * 10 ** ((float(ref_noise) - noise) / 20)       # same leftover noise as his reference
+        s["bg"] = round(min(1.0, max(0.0, base["bg"] - 0.3, min(base["bg"] + 0.3, want))), 2)   # ±0.3 at most
+        if abs(s["bg"] - base["bg"]) >= 0.05:
+            notes.append(f"Background noise {'louder' if noise > ref_noise else 'quieter'} than your reference "
+                         f"recording: {'removing more' if s['bg'] < base['bg'] else 'removing less'}.")
+    if target and a.get("auto_match", True) and len(target) == len(MATCH_BANDS):
+        for _ in range(4):
+            bands, _ = _analyse(_pcm(src, sub(custom_chain(s, nr)), start, length))
+            d = [float(t) - b for t, b in zip(target, bands)]
+            if max(abs(v) for v in d) < 0.5:
+                break
+            for (k, _, _), dv in zip(MATCH_BANDS, d):
+                s[k] = s[k] + 0.8 * dv
+            s = clamp_sound(s, around=base)
+        names = {"deep": "deep bass", "bass": "bass", "boxy": "boxiness", "cupped": "tunnel sound",
+                 "presence": "clarity", "treble": "treble"}
+        for k, nm in names.items():
+            if abs(s[k] - base[k]) >= 1.0:
+                notes.append(f"{nm.capitalize()} {s[k] - base[k]:+.1f} dB to match your saved sound.")
+    return s, notes or ["This recording already matches your saved sound."]
+
+
+def sound_lab(src: Path, info: dict, out: Path, cfg: dict) -> Path:
+    """Two tracks of the same minute (original and voice only) + the recommendation, for lab.html."""
+    a = cfg["audio"]
+    ldir = out / "Sound lab"
+    ldir.mkdir(parents=True, exist_ok=True)
+    start, length = _lab_window(info)
+    key = f"{src.stat().st_size}:{src.stat().st_mtime:.0f}:{start:.2f}:{length:.2f}"
+    meta = ldir / "tracks.key"
+    if not (meta.exists() and meta.read_text() == key and (ldir / "original.wav").exists() and (ldir / "voice.wav").exists()):
+        pg = _pregain_cut(src, start, length)
+        for name, mix in (("original", 0), ("voice", 1)):
+            ff(["-ss", f"{start:.2f}", "-t", f"{length:.2f}", "-i", src, "-vn", "-ac", 1, "-ar", 48000, "-af",
+                f"volume={pg},highpass=f=50,arnndn=m=sh.rnnn:mix={mix},volume=-6dB", "-c:a", "pcm_s16le",
+                ldir / f"{name}.wav"], cwd=MODELS)
+        meta.write_text(key)
+    rec, notes = recommend_sound(src, info, a)
+    (ldir / "lab.json").write_text(json.dumps({
+        "video": str(src), "name": src.name, "start": start, "length": length,
+        "recommended": rec, "notes": notes, "saved": clamp_sound(a.get("custom")),
+        "profile": a.get("profile"), "has_target": bool(a.get("target")),
+        "presets": SOUND_PRESETS, "ranges": SLIDERS}))
+    return ldir
+
+
+def save_sound(src: Path, info: dict, s: dict) -> dict:
+    """Make these sliders his sound: write them, plus how they sound on this recording, to config.json."""
+    s = clamp_sound(s)
+    start, length = _lab_window(info)
+    pg = _pregain_cut(src, start, length)
+    sub = lambda ch: [c.replace("PREGAIN", pg) for c in ch]
+    target, _ = _analyse(_pcm(src, sub(custom_chain(s)), start, length))
+    _, noise = _analyse(_pcm(src, sub(["volume=PREGAIN", "highpass=f=50"]), start, length))
+    user = APP / "config.json"
+    data = {}
+    if user.exists():
+        data = json.loads(user.read_text())
+        backup = APP / "config.before-sound-lab.json"
+        if not backup.exists():
+            shutil.copy2(user, backup)
+    au = data.setdefault("audio", {})
+    au.update(profile="custom", custom=s, target=target, ref_noise=noise)
+    tmp = user.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    tmp.replace(user)
+    log(f"Saved your sound: {s} (reference: {src.name})")
+    return s
 
 
 # ───────────────────────── 2. transcript ─────────────────────────
@@ -1104,6 +1291,8 @@ def main() -> None:
     ap.add_argument("--replan", action="store_true", help="ask Claude for a fresh pick of shorts")
     ap.add_argument("--preview", type=float, help="only process the first N seconds (for testing)")
     ap.add_argument("--sound-test", action="store_true", help="make short clips in each audio profile to compare")
+    ap.add_argument("--sound-lab", action="store_true", help="make the two tracks and recommendation for the Sound lab")
+    ap.add_argument("--save-sound", metavar="JSON", help="make these slider settings your sound (Sound lab)")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -1122,10 +1311,16 @@ def main() -> None:
     limit = args.preview
     duration = min(info["duration"], limit) if limit else info["duration"]
     log(f"{src.name}: {info['width']}x{info['height']}, {duration / 60:.1f} min")
-    if info["height"] < 2000 and not args.episode_only and not args.sound_test:
+    if info["height"] < 2000 and not (args.episode_only or args.sound_test or args.sound_lab or args.save_sound):
         log("Tip: record in 4K if you can — shorts are cropped from the middle and stay sharper.")
     t0 = time.time()
 
+    if args.sound_lab:
+        print(sound_lab(src, info, out, cfg) / "lab.json")
+        return
+    if args.save_sound:
+        print(json.dumps(save_sound(src, info, json.loads(args.save_sound))))
+        return
     if args.sound_test:
         STATUS.set(state="running", pid=os.getpid(), video=str(src), name=src.name, out=str(out), mode="soundtest",
                    duration=duration, resolution=f"{info['width']}x{info['height']}", started=t0,

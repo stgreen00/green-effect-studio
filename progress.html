@@ -65,6 +65,15 @@ ol.steps li:first-child { border-top: 0; }
 .btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 button { font: 700 14px/1 "Montserrat", sans-serif; padding: 12px 16px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); cursor: pointer; }
 button:hover { border-color: var(--lime); }
+a.lbtn { display: inline-block; font: 700 14px/1 "Montserrat", sans-serif; padding: 12px 16px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); text-decoration: none; }
+a.lbtn:hover { border-color: var(--lime); }
+.row a.lbtn { padding: 8px 12px; font-size: 12px; }
+nav.tabs { display: flex; gap: 6px; margin-top: 8px; }
+nav.tabs a { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); text-decoration: none; padding: 5px 10px; border-radius: 99px; border: 1px solid var(--line); }
+nav.tabs a.on { color: #0b1205; background: var(--lime); border-color: var(--lime); }
+nav.tabs a:hover { color: var(--ink); }
+ul.why { margin: 12px 0 0; padding-left: 1.2em; color: var(--ink-2); font-size: 14px; }
+ul.why li::marker { color: var(--lime); }
 button.primary { background: var(--lime); border-color: var(--lime); color: #0b1205; }
 button:focus-visible, summary:focus-visible { outline: 2px solid var(--yellow); outline-offset: 3px; }
 details { margin-top: 16px; }
@@ -98,6 +107,7 @@ ol.pick li::marker { color: var(--lime); font-weight: 800; }
     <div>
       <h1><span>Green Effect</span> Studio</h1>
       <p><span class="live" id="live"></span><span id="hdr">Live progress</span></p>
+      <nav class="tabs"><a href="/" class="on">Progress</a><a href="/lab">Sound lab</a></nav>
     </div>
   </header>
   <div id="banner"></div>
@@ -197,7 +207,9 @@ function currentHTML(r) {
     h += `<p class="msg ok">Done${took ? " in " + took : ""}. Your episode${Number(r.shorts) ? " and " + r.shorts + " shorts are" : " is"} ready.</p>` +
       stepsHTML(r) + `<div class="btns"><button class="primary" data-act="open" data-what="folder" data-id="${esc(r.id)}">Open the Studio folder</button>` +
       (r.workdrive ? `<button data-act="open" data-what="workdrive" data-id="${esc(r.id)}">Open the WorkDrive copy</button>` : "") +
-      `<button data-act="soundtest" data-id="${esc(r.id)}">Test sound options</button></div>`;
+      `<a class="lbtn" href="/lab?id=${encodeURIComponent(r.id)}">Sound lab: hear and adjust the sound</a>` +
+      `<button data-act="soundtest" data-id="${esc(r.id)}">Test sound options</button></div>` +
+      (r.sound_notes && r.sound_notes.length ? `<p class="note">Sound used:</p><ul class="why">${r.sound_notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : "");
   } else if (r.state === "failed") {
     h += `<p class="msg bad">Something went wrong${r.step_name ? " during “" + esc(r.step_name) + "”" : ""}.</p>` +
       (r.error ? `<div class="err">${esc(r.error)}</div>` : "") + stepsHTML(r) +
@@ -214,7 +226,7 @@ function rowHTML(r) {
   const label = st && r.state === "done" ? "Sound test" : ({ done: "Done", failed: "Failed", queued: "Up next", running: "Working" }[r.state] || r.state);
   const t = r.finished || r.started || r.queued;
   const btn = st && r.state === "done" ? `<button data-act="open" data-what="soundtest" data-id="${esc(r.id)}">Open sound test</button>`
-    : r.state === "done" ? `<span class="rb"><button data-act="soundtest" data-id="${esc(r.id)}">Test sound</button> <button data-act="open" data-what="folder" data-id="${esc(r.id)}">Open folder</button></span>`
+    : r.state === "done" ? `<span class="rb"><a class="lbtn" href="/lab?id=${encodeURIComponent(r.id)}">Sound lab</a> <button data-act="soundtest" data-id="${esc(r.id)}">Test sound</button> <button data-act="open" data-what="folder" data-id="${esc(r.id)}">Open folder</button></span>`
     : r.state === "failed" ? `<button data-act="retry" data-id="${esc(r.id)}">Try again</button>` : "<span></span>";
   return `<div class="row"><span class="chip ${esc(r.state)}">${esc(label)}</span><div><div class="n">${esc(r.name || "")}</div>` +
     `<div class="w">${t ? when(t) : ""}</div></div>${btn}</div>`;
@@ -280,6 +292,7 @@ document.addEventListener("click", async (e) => {
     if (d.error) toast(d.error);
     else if (b.dataset.act === "retry") toast("Starting again…");
     else if (b.dataset.act === "soundtest") toast("Making the sound test (about a minute)…");
+    else if (b.dataset.act === "remake") toast("Remaking with your sound…");
   } catch (_) { toast("Couldn't reach the app."); }
   setTimeout(() => (b.disabled = false), 1500);
 });

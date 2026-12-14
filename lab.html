@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sound lab · Green Effect Studio</title>
+<link rel="icon" href="/logo.png">
+<style>
+/* Same look as the progress window: brand black, lime accents, Anton titles. */
+@font-face { font-family: "Anton"; src: url(/fonts/Anton-Regular.ttf); }
+@font-face { font-family: "Montserrat"; src: url(/fonts/Montserrat-SemiBold.ttf); font-weight: 400 600; }
+@font-face { font-family: "Montserrat"; src: url(/fonts/Montserrat-ExtraBold.ttf); font-weight: 700 800; }
+:root {
+  --ground: #000; --panel: #0f110d; --panel-2: #171a14; --line: #2a2f24;
+  --ink: #fff; --ink-2: #c4c5c8; --ink-3: #8d9089;
+  --lime: #a2e743; --green: #61d739; --yellow: #fdfd4f; --bad: #ff6b5e;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 400 15px/1.5 "Montserrat", -apple-system, sans-serif; }
+.wrap { max-width: 820px; margin: 0 auto; padding: 28px 20px 60px; }
+header { display: flex; align-items: center; gap: 16px; margin-bottom: 22px; }
+header img { width: 58px; height: auto; }
+header h1 { font: 400 30px/1 "Anton", Impact, sans-serif; letter-spacing: .02em; text-transform: uppercase; margin: 0; }
+header h1 span { color: var(--lime); }
+nav.tabs { display: flex; gap: 6px; margin-top: 8px; }
+nav.tabs a { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); text-decoration: none; padding: 5px 10px; border-radius: 99px; border: 1px solid var(--line); }
+nav.tabs a.on { color: #0b1205; background: var(--lime); border-color: var(--lime); }
+nav.tabs a:hover { color: var(--ink); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 22px; margin-bottom: 18px; }
+.video { font-weight: 800; font-size: 18px; overflow-wrap: anywhere; margin: 0; }
+.sub { color: var(--ink-3); font-size: 13px; margin: 2px 0 0; }
+h2 { font: 400 20px/1 "Anton", Impact, sans-serif; letter-spacing: .03em; text-transform: uppercase; color: var(--ink-2); margin: 0 0 14px; }
+button { font: 700 14px/1 "Montserrat", sans-serif; padding: 12px 16px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); cursor: pointer; }
+button:hover { border-color: var(--lime); }
+button.primary { background: var(--lime); border-color: var(--lime); color: #0b1205; }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--yellow); outline-offset: 3px; }
+.btns { display: flex; flex-wrap: wrap; gap: 10px; }
+.note { color: var(--ink-3); font-size: 13px; margin: 12px 0 0; }
+.msg { font-weight: 700; margin: 14px 0 0; }
+.msg.ok { color: var(--lime); } .msg.bad { color: var(--bad); }
+
+/* Player */
+.player { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: center; margin-top: 18px; }
+.play { width: 64px; height: 64px; border-radius: 50%; padding: 0; background: var(--lime); border-color: var(--lime); color: #0b1205; font-size: 24px; display: grid; place-items: center; }
+.pos { cursor: pointer; }
+.pos .bar { height: 10px; background: var(--panel-2); border-radius: 99px; overflow: hidden; }
+.pos .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--green), var(--lime)); }
+.pos .t { display: flex; justify-content: space-between; color: var(--ink-3); font-size: 12px; margin-top: 6px; }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin-top: 18px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; padding: 14px 10px; background: var(--panel-2); line-height: 1.25; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button small { display: block; font-weight: 600; font-size: 11px; color: var(--ink-3); margin-top: 3px; }
+.seg button.on { background: var(--lime); color: #0b1205; }
+.seg button.on small { color: #24360f; }
+ul.why { margin: 10px 0 0; padding-left: 1.2em; color: var(--ink-2); font-size: 14px; }
+ul.why li::marker { color: var(--lime); }
+
+/* Sliders */
+.presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.presets button { padding: 8px 12px; font-size: 12px; }
+.sl { display: grid; grid-template-columns: 190px 1fr 140px; gap: 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
+.sl:first-of-type { border-top: 0; }
+.sl b { display: block; font-weight: 800; }
+.sl span.h { display: block; color: var(--ink-3); font-size: 12px; line-height: 1.35; }
+.sl output { font-weight: 800; color: var(--lime); text-align: right; white-space: nowrap; }
+.sl output small { display: block; color: var(--ink-3); font-weight: 600; font-size: 11px; }
+input[type=range] { width: 100%; accent-color: var(--lime); height: 28px; }
+.loading { text-align: center; padding: 60px 20px; color: var(--ink-2); }
+.loading b { display: block; font: 400 28px/1.1 "Anton", Impact, sans-serif; text-transform: uppercase; color: var(--ink); margin-bottom: 8px; }
+.spin { width: 34px; height: 34px; margin: 0 auto 16px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--lime); animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 640px) { .sl { grid-template-columns: 1fr 130px; } .sl input { grid-column: 1 / -1; grid-row: 2; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img src="/logo.png" alt="">
+    <div>
+      <h1><span>Green Effect</span> Studio</h1>
+      <nav class="tabs"><a href="/">Progress</a><a href="/lab" class="on">Sound lab</a></nav>
+    </div>
+  </header>
+  <main id="main"><div class="loading"><div class="spin"></div><b>Getting your sound ready</b>Cutting a minute from your latest episode and checking it. About 10–30 seconds.</div></main>
+</div>
+
+<script>
+"use strict";
+/* The sound chain below matches studio.py's custom_chain() step for step (same filter types and settings),
+   so what you hear here is what the episode gets. Two tracks of the same minute: "original" (no noise removal)
+   and "voice" (full noise removal). Noise removal = how much of the voice track is used. */
+const SL = [
+  ["bg", "Noise removal", "Room hum and background noise between words", v => Math.round((1 - v) * 100) + "%", 0.01, true],
+  ["deep", "Deep bass (chest)", "The lowest part of your voice, about 90 Hz", db, 0.5],
+  ["bass", "Bass / warmth", "Body and warmth, below about 220 Hz", db, 0.5],
+  ["boxy", "Boxiness", "Lower it if you sound like you're in a box", db, 0.5],
+  ["cupped", "Tunnel sound", "Lower it if you sound like you're in a tunnel", db, 0.5],
+  ["presence", "Voice clarity", "Brings your voice forward, about 3 kHz", db, 0.5],
+  ["treble", "Treble / crispness", "S and T sounds, the top end", db, 0.5],
+  ["level", "Levelling", "Evens out loud and soft words", v => Math.round(v * 100) + "%", 0.05],
+];
+const ORIGINAL = { bg: 1, deep: 0, bass: 0, boxy: 0, cupped: 0, presence: 0, treble: 0, level: 0 };
+const PREVIEW_LUFS = -20;   // every version is played at the same loudness so louder never wins by accident
+function db(v) { return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1) + " dB"; }
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+let L = null, ctx = null, bufO = null, bufV = null, live = null, srcs = [], playing = false, t0 = 0, off = 0;
+let mode = "rec", mine = null, saved = false;
+const normCache = new Map();
+
+function graph(c) {
+  const gO = c.createGain(), gV = c.createGain(), sum = c.createGain();
+  gO.connect(sum); gV.connect(sum);
+  const bq = (type, f, q) => { const b = c.createBiquadFilter(); b.type = type; b.frequency.value = f; if (q) b.Q.value = q; return b; };
+  const eq = { deep: bq("peaking", 90, 1), bass: bq("lowshelf", 220), boxy: bq("peaking", 400, 1.4),
+               cupped: bq("peaking", 700, 1.2), presence: bq("peaking", 3000, 1.2), treble: bq("highshelf", 7000) };
+  const comp = c.createDynamicsCompressor();
+  comp.threshold.value = -26; comp.knee.value = 6; comp.attack.value = 0.01; comp.release.value = 0.15; comp.ratio.value = 1;
+  const out = c.createGain();
+  let node = sum;
+  for (const k of ["deep", "bass", "boxy", "cupped", "presence", "treble"]) { node.connect(eq[k]); node = eq[k]; }
+  node.connect(comp); comp.connect(out);
+  return { gO, gV, eq, comp, out, set(s, now) {
+    const p = (prm, v) => now === undefined ? (prm.value = v) : prm.setTargetAtTime(v, now, 0.03);
+    p(gO.gain, s.bg); p(gV.gain, 1 - s.bg);
+    for (const k in eq) p(eq[k].gain, s[k]);
+    p(comp.ratio, 1 + 3 * s.level);
+  } };
+}
+
+// K-weighted integrated loudness (ITU BS.1770, 48 kHz coefficients) of a rendered mono buffer.
+function lufs(x) {
+  const bi = (x, b, a) => { const y = new Float32Array(x.length); let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < x.length; i++) { const v = b[0] * x[i] + b[1] * x1 + b[2] * x2 - a[1] * y1 - a[2] * y2; x2 = x1; x1 = x[i]; y2 = y1; y1 = v; y[i] = v; } return y; };
+  let y = bi(x, [1.53512485958697, -2.69169618940638, 1.19839281085285], [1, -1.69065929318241, 0.73248077421585]);
+  y = bi(y, [1, -2, 1], [1, -1.99004745483398, 0.99007225036621]);
+  const blk = 19200, hop = 4800, z = [];
+  for (let i = 0; i + blk <= y.length; i += hop) { let s = 0; for (let j = i; j < i + blk; j++) s += y[j] * y[j]; z.push(s / blk); }
+  const L = v => -0.691 + 10 * Math.log10(v);
+  let g = z.filter(v => L(v) > -70); if (!g.length) return -70;
+  const rel = L(g.reduce((a, b) => a + b, 0) / g.length) - 10;
+  g = g.filter(v => L(v) > rel);
+  return L(g.reduce((a, b) => a + b, 0) / g.length);
+}
+
+async function render(s) {           // the whole minute through the chain, offline (also used by the tests)
+  const c = new OfflineAudioContext(1, bufO.length, bufO.sampleRate);
+  const gr = graph(c); gr.set(s);
+  for (const [b, g] of [[bufO, gr.gO], [bufV, gr.gV]]) { const n = c.createBufferSource(); n.buffer = b; n.connect(g); n.start(); }
+  gr.out.connect(c.destination);
+  return (await c.startRendering()).getChannelData(0);
+}
+window.__render = async s => Array.from(await render(s));
+
+async function normGain(s) {
+  const k = JSON.stringify(s);
+  if (!normCache.has(k)) normCache.set(k, render(s).then(x => Math.pow(10, (PREVIEW_LUFS - lufs(x)) / 20)));
+  return normCache.get(k);
+}
+
+function current() { return mode === "orig" ? ORIGINAL : mode === "rec" ? L.recommended : mine; }
+
+let applyId = 0;
+async function apply() {
+  if (!live) return;
+  const s = current(), id = ++applyId;
+  live.set(s, ctx.currentTime);
+  const g = await normGain(s);
+  if (id === applyId) live.out.gain.setTargetAtTime(g, ctx.currentTime, 0.05);
+}
+
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll(".seg button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
+  apply();
+}
+
+function ensureCtx() {
+  if (ctx) return;
+  try { ctx = new AudioContext({ sampleRate: 48000 }); } catch (_) { ctx = new AudioContext(); }
+  live = graph(ctx);
+  const lim = ctx.createDynamicsCompressor();       // safety only: stops clipping while you push sliders
+  lim.threshold.value = -1; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.08;
+  live.out.connect(lim); lim.connect(ctx.destination);
+}
+
+function startSources(at) {
+  srcs.forEach(n => { try { n.stop(); } catch (_) {} }); srcs = [];
+  for (const [b, g] of [[bufO, live.gO], [bufV, live.gV]]) {
+    const n = ctx.createBufferSource(); n.buffer = b; n.loop = true; n.connect(g); n.start(0, at); srcs.push(n);
+  }
+  t0 = ctx.currentTime; off = at;
+}
+function pos() { return playing ? (off + ctx.currentTime - t0) % bufO.duration : off; }
+async function toggle() {
+  ensureCtx();
+  if (ctx.state === "suspended") await ctx.resume();
+  if (playing) { off = pos(); srcs.forEach(n => n.stop()); srcs = []; playing = false; }
+  else { await apply(); startSources(off); playing = true; }
+  $("#play").textContent = playing ? "❚❚" : "▶";
+  $("#play").setAttribute("aria-label", playing ? "Pause" : "Play");
+}
+function seek(e) {
+  const r = e.currentTarget.getBoundingClientRect();
+  const at = Math.max(0, Math.min(0.999, (e.clientX - r.left) / r.width)) * bufO.duration;
+  if (playing) startSources(at); else off = at;
+}
+const mmss = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+function tick() {
+  if (bufO) { const p = pos(); $("#bar").style.width = (100 * p / bufO.duration) + "%"; $("#tnow").textContent = mmss(p); }
+  requestAnimationFrame(tick);
+}
+
+function sliderHTML() {
+  return SL.map(([k, name, help, fmt, step]) => {
+    const [lo, hi] = L.ranges[k];
+    return `<div class="sl"><label for="s-${k}"><b>${esc(name)}</b><span class="h">${esc(help)}</span></label>` +
+      `<input type="range" id="s-${k}" data-k="${k}" min="${lo}" max="${hi}" step="${step}">` +
+      `<output id="o-${k}"></output></div>`;
+  }).join("");
+}
+function showSliders() {
+  for (const [k, , , fmt, , inv] of SL) {
+    const el = $("#s-" + k); el.value = inv ? 1 - mine[k] : mine[k];
+    $("#o-" + k).innerHTML = esc(fmt(mine[k])) + `<small>Recommended ${esc(fmt(L.recommended[k]))}</small>`;
+  }
+}
+let deb = 0;
+function onSlide(e) {
+  const k = e.target.dataset.k; if (!k) return;
+  const v = Number(e.target.value);
+  mine = { ...mine, [k]: k === "bg" ? Math.round((1 - v) * 100) / 100 : v };
+  showSliders(); saved = false; $("#savemsg").innerHTML = "";
+  if (mode !== "mine") setMode("mine");
+  if (live) live.set(mine, ctx.currentTime);
+  clearTimeout(deb); deb = setTimeout(apply, 250);
+}
+function usePreset(s, m = "mine") { mine = { ...s }; showSliders(); saved = false; $("#savemsg").innerHTML = ""; setMode(m); }
+
+async function post(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-GES": "1" }, body: JSON.stringify(body) });
+  return [r.ok, await r.json().catch(() => ({}))];
+}
+async function save() {
+  const b = $("#save"); b.disabled = true; b.textContent = "Saving…";
+  const [ok, d] = await post("/api/savesound", { id: L.id, sound: mine });
+  b.disabled = false; b.textContent = "Use my settings for every episode";
+  if (!ok) { $("#savemsg").innerHTML = `<p class="msg bad">${esc(d.error || "Couldn't save.")}</p>`; return; }
+  saved = true;
+  $("#savemsg").innerHTML = `<p class="msg ok">Saved. This is now your sound. New recordings will be checked and matched to it.</p>` +
+    `<div class="btns" style="margin-top:12px"><button id="remake">Remake “${esc(L.name)}” with this sound</button></div>`;
+  $("#remake").onclick = remake;
+}
+async function remake() {
+  const b = $("#remake"); b.disabled = true;
+  const [ok, d] = await post("/api/remake", { id: L.id });
+  if (!ok) { b.disabled = false; $("#savemsg").insertAdjacentHTML("beforeend", `<p class="msg bad">${esc(d.error || "Couldn't start.")}</p>`); return; }
+  $("#savemsg").insertAdjacentHTML("beforeend", `<p class="msg ok">Started. Follow it on the <a href="/" style="color:var(--lime)">Progress</a> tab.</p>`);
+}
+
+function page() {
+  $("#main").innerHTML = `
+  <section class="card">
+    <p class="video">${esc(L.name)}</p>
+    <p class="sub">One minute from ${mmss(L.start)}. Every version plays at the same volume. Use headphones.</p>
+    <div class="player">
+      <button class="play" id="play" aria-label="Play">▶</button>
+      <div class="pos" id="pos"><div class="bar"><i id="bar"></i></div><div class="t"><span id="tnow">0:00</span><span>${mmss(L.length)}</span></div></div>
+    </div>
+    <div class="seg" role="group" aria-label="Which version to hear">
+      <button data-m="orig">Original<small>As recorded</small></button>
+      <button data-m="rec" class="on">Recommended<small>For this recording</small></button>
+      <button data-m="mine">My settings<small>The sliders below</small></button>
+    </div>
+    <ul class="why">${(L.notes || []).map(n => `<li>${esc(n)}</li>`).join("")}</ul>
+  </section>
+  <section class="card">
+    <h2>Play with your sound</h2>
+    <div class="presets">${Object.keys(L.presets).map(n => `<button data-p="${esc(n)}">${esc(n)}</button>`).join("")}<button data-p="">Back to recommended</button></div>
+    <div id="sliders">${sliderHTML()}</div>
+    <div class="btns" style="margin-top:18px"><button class="primary" id="save">Use my settings for every episode</button></div>
+    <div id="savemsg"></div>
+    <p class="note">Moving a slider switches you to “My settings”. Room echo can't be removed by any slider: if it still sounds like a tunnel, a mic closer to your mouth is the fix.</p>
+  </section>`;
+  $("#play").onclick = toggle;
+  $("#pos").onclick = seek;
+  document.querySelectorAll(".seg button").forEach(b => b.onclick = () => setMode(b.dataset.m));
+  document.querySelectorAll(".presets button").forEach(b => b.onclick = () => b.dataset.p ? usePreset(L.presets[b.dataset.p]) : usePreset(L.recommended, "rec"));
+  $("#sliders").addEventListener("input", onSlide);
+  $("#save").onclick = save;
+  document.addEventListener("keydown", e => { if (e.code === "Space" && e.target.tagName !== "INPUT" && e.target.tagName !== "BUTTON") { e.preventDefault(); toggle(); } });
+  showSliders(); tick();
+}
+
+async function load() {
+  const id = new URLSearchParams(location.search).get("id") || "";
+  try {
+    const r = await fetch("/api/lab?id=" + encodeURIComponent(id));
+    L = await r.json();
+    if (!r.ok) throw new Error(L.error || "Couldn't load.");
+    const dec = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
+    const get = async k => dec.decodeAudioData(await (await fetch(`/api/labaudio/${encodeURIComponent(L.id)}/${k}.wav`)).arrayBuffer());
+    [bufO, bufV] = await Promise.all([get("original"), get("voice")]);
+    dec.close && dec.close();
+    mine = { ...L.recommended };
+    page();
+    document.title = "Sound lab · " + L.name;
+  } catch (e) {
+    $("#main").innerHTML = `<div class="loading"><b>Sound lab isn't ready</b>${esc(e.message)}</div>`;
+  }
+}
+load();
+</script>
+</body>
+</html>
