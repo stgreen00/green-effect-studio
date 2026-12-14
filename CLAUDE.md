@@ -45,10 +45,20 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - `ff()` takes `total=` (seconds of output) + `span=` and reads `-progress pipe:1`. Transcription progress hooks mlx-whisper's own tqdm bar (`_watch_mlx_progress`, cosmetic, skipped if its layout changes).
 - `run.sh` keeps the queue ids in `GES_IDS` across the post-update restart. The first 1.5.0 run starts from the old 1.4.1 `run.sh`, which execs the new one with `GES_UPDATED=1`.
 
+## 1.6.0 (14 Dec 2026): sound test, natural/light profiles, frameless logo
+- Stephen: the first real episode (QuickTime, 720p, home room) "sounds like I'm in a tunnel". Not fixed by guessing: he picks by ear.
+- **Sound test:** `studio.py VIDEO --sound-test` (or **Test sound options** in the progress window, which spawns `run.sh` with `GES_STUDIO_ARGS=--sound-test`) writes `<video> - Studio/Sound test/` with the same 40 s (from 35% in) in each profile, all two-pass loudnormed to -16 LUFS: 1 As recorded (`original`), 2 Crisp, 3 Classic, 4 Natural, 5 Light touch, plus `Read me.txt`. About a minute.
+- **Profiles** live in `AUDIO_PROFILES`. New `natural` (afftdn nr10 + arnndn mix 0.6 blended, -3.5 dB at 400 Hz, gentle 2.5:1 compression) and `light` (highpass, arnndn mix 0.4, small EQ, limiter). Both start with `volume=PREGAIN`: `_finish_audio` measures raw loudness and brings the voice to -23 LUFS first, so level-sensitive stages behave the same at any mic level. `crisp`'s gate and compressor are level-dependent (that's why it suited the Riverside test file but not a Mac recording); left unchanged because it's his current pick.
+- Lab finding (synthetic echoey speech): no ffmpeg filter removes room echo; a downward expander moved the between-word echo by under 0.5 dB, so none was added. If all 5 versions sound like a tunnel, the fix is the mic (closer, or a USB/lav mic) and the room (soft furnishings), not the filters.
+- **Default is still `crisp`.** When he picks one, make it the default by changing `audio.profile` in `config.default.json` (his config.json has no `profile` key).
+- **Logo:** the black box behind the logo on the captioned episode is gone. The logo PNG is transparent; it's overlaid at the same size and spot (`m + pad`).
+
 ## Testing (Linux container)
 - Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.
 - Run `python3 studio.py VIDEO --preview 150` for a quick end-to-end check. Use `--shorts-only` or `--episode-only` to re-render one part.
 - Check the bash files with `bash -n` and make sure there are no `$var` + non-ASCII sequences.
+- Sound test: `python3 studio.py VIDEO --sound-test`; check each WAV is about -16 LUFS with `ffmpeg -af ebur128`.
+- In a fake-HOME test, replace `update.sh` with `exit 0`: buttons in the progress window start `run.sh` without `GES_UPDATED`.
 - `run.sh` + the progress window can be tested against a fake HOME, with stub `caffeinate`, `osascript` and `open` on PATH and `GES_UPDATED=1` (otherwise the updater installs `main` over the test copy). Screenshot the page with Playwright.
 - The updater can be tested against a fake HOME. Keep its offline behaviour intact: no network means a silent no-op.
 

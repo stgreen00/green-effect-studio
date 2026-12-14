@@ -67,12 +67,20 @@ for f in "$@"; do
   [ -z "$id" ] && id="$(date +%Y%m%d-%H%M%S)-x"
   name="$(basename "$f")"
   log="$DEST/logs/$(date +%Y-%m-%d_%H%M) - ${name%.*}.log"
+  # GES_STUDIO_ARGS: extra options from the progress window (for example --sound-test). Plain words only.
+  extra="${GES_STUDIO_ARGS:-}"
   export GES_STATUS="$SD/${id}.json"
   [ -x "$PY" ] && "$PY" "$DEST/progress.py" mark "$GES_STATUS" "log=${log}" 2>/dev/null
-  notify "Working on ${name}. Progress is in your browser." "Pop"
+  case "$extra" in
+    *sound-test*) notify "Making a sound test for ${name}. About a minute." "Pop" ;;
+    *) notify "Working on ${name}. Progress is in your browser." "Pop" ;;
+  esac
   # caffeinate keeps the Mac awake until the episode is finished
-  if caffeinate -i "$PY" "$DEST/studio.py" "$f" >"$log" 2>&1; then
-    notify "Done: ${name}. Your episode and shorts are ready." "Glass"
+  if caffeinate -i "$PY" "$DEST/studio.py" "$f" $extra >"$log" 2>&1; then
+    case "$extra" in
+      *sound-test*) notify "Sound test ready: 5 versions to compare." "Glass" ;;
+      *) notify "Done: ${name}. Your episode and shorts are ready." "Glass" ;;
+    esac
   else
     # studio.py records the error itself; this catches a crash before it could.
     if [ -x "$PY" ] && ! grep -q '"state": "failed"' "$GES_STATUS" 2>/dev/null; then

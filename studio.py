@@ -71,7 +71,7 @@ class Status:
     def step(self, n: int, detail: str = "") -> None:
         done = self.d.get("step_times", {})
         done[str(n)] = time.time()
-        self.set(step=n, step_name=STEPS[n - 1], progress=0.0, detail=detail, step_times=done)
+        self.set(step=n, step_name=(self.d.get("steps") or STEPS)[n - 1], progress=0.0, detail=detail, step_times=done)
 
     def progress(self, frac: float, detail: str | None = None) -> None:
         kw = {"progress": round(min(max(frac, 0.0), 1.0), 4)}
@@ -196,56 +196,134 @@ def safe_name(text: str, limit: int = 60) -> str:
 
 # ───────────────────────── 1. audio ─────────────────────────
 
+# Audio profiles. "PREGAIN" is replaced with the gain that brings the raw voice to -23 LUFS first, so the
+# level-sensitive stages (noise removal, compression) behave the same whatever the mic level (1.6.0).
+AUDIO_PROFILES = {
+    "classic": lambda nr: ["highpass=f=70"] + (["arnndn=m=sh.rnnn:mix=0.85"] if nr else []) + [
+        "equalizer=f=220:t=q:w=1.0:g=-2",                   # less boxy/muddy
+        "equalizer=f=3200:t=q:w=1.4:g=2",                   # presence / clarity
+        "treble=g=1.5:f=9000",                              # a little air
+        "deesser=i=0.3",
+        "acompressor=threshold=-20dB:ratio=3:attack=10:release=150:makeup=2"],
+    # 1.4.0: closer to Riverside Magic Audio. Strong: on a distant mic it can sound processed or "tunnel"-like.
+    "crisp": lambda nr: ["highpass=f=80:poles=2"] + ([
+        "afftdn=nr=12:nf=-42:tn=1",                         # steady room noise, tracked
+        "arnndn=m=sh.rnnn:mix=1.0",                         # speech-trained noise removal
+        "agate=threshold=0.012:ratio=2.5:attack=4:release=180:range=0.25:knee=4"] if nr else []) + [
+        "equalizer=f=120:t=q:w=1.0:g=1.5",                  # warmth
+        "equalizer=f=300:t=q:w=1.2:g=-3",                   # less boxy
+        "equalizer=f=4500:t=q:w=1.2:g=3",                   # presence, clarity
+        "highshelf=f=10000:g=2.5",                          # air
+        "deesser=i=0.45:f=0.55",
+        "acompressor=threshold=-24dB:ratio=4:attack=5:release=120:knee=4:makeup=3",
+        "alimiter=limit=0.9:attack=3:release=50"],
+    # 1.6.0: lighter noise removal blended with the real voice (no underwater sound), less boxiness,
+    # gentle compression that doesn't lift the room echo between words.
+    "natural": lambda nr: ["volume=PREGAIN", "highpass=f=80:poles=2"] + ([
+        "afftdn=nr=10:nf=-50:tn=1",
+        "arnndn=m=sh.rnnn:mix=0.6"] if nr else []) + [
+        "equalizer=f=180:t=q:w=1.0:g=1",                    # body
+        "equalizer=f=400:t=q:w=1.0:g=-3.5",                 # the boxy "tunnel" range
+        "equalizer=f=3000:t=q:w=1.2:g=2.5",                 # clarity
+        "highshelf=f=8000:g=2",                             # air
+        "deesser=i=0.3:f=0.5",
+        "acompressor=threshold=-26dB:ratio=2.5:attack=15:release=200:knee=6:makeup=2",
+        "alimiter=limit=0.95:attack=5:release=80"],
+    # 1.6.0: the least processing: rumble filter, a little noise removal, a touch of clarity.
+    "light": lambda nr: ["volume=PREGAIN", "highpass=f=70"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "equalizer=f=400:t=q:w=1.0:g=-2",
+        "equalizer=f=3000:t=q:w=1.2:g=1.5",
+        "alimiter=limit=0.95:attack=5:release=80"],
+    "original": lambda nr: [],
+}
+
+
+def audio_chain(profile: str, a: dict) -> list:
+    make = AUDIO_PROFILES.get(profile) or AUDIO_PROFILES["classic"]
+    return make(a.get("noise_reduction", True))
+
+
+def raw_loudness(src: Path, limit: float | None, dur: float | None, span=(0.0, 0.2)) -> float:
+    lim = ["-t", limit] if limit else []
+    err = ff(lim + ["-i", src, "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"],
+             capture=True, total=dur, span=span)
+    v = float(json.loads(err[err.rfind("{"): err.rfind("}") + 1])["input_i"])
+    return v if v > -70 else -23.0      # silence: no gain
+
+
 def clean_audio(src: Path, work: Path, cfg: dict, limit: float | None, dur: float | None = None) -> Path:
     out = work / "clean.wav"
     if out.exists():
         log("Audio already cleaned — reusing.")
         return out
     a = cfg["audio"]
-    if a.get("profile", "classic") == "crisp":   # 1.4.0: closer to Riverside Magic Audio
-        chain = ["highpass=f=80:poles=2"]
-        if a.get("noise_reduction", True):
-            chain += ["afftdn=nr=12:nf=-42:tn=1",            # steady room noise, tracked
-                      "arnndn=m=sh.rnnn:mix=1.0",              # speech-trained noise removal
-                      "agate=threshold=0.012:ratio=2.5:attack=4:release=180:range=0.25:knee=4"]  # quiet between words
-        chain += ["equalizer=f=120:t=q:w=1.0:g=1.5",          # warmth
-                  "equalizer=f=300:t=q:w=1.2:g=-3",           # less boxy
-                  "equalizer=f=4500:t=q:w=1.2:g=3",           # presence, clarity
-                  "highshelf=f=10000:g=2.5",                  # air
-                  "deesser=i=0.45:f=0.55",
-                  "acompressor=threshold=-24dB:ratio=4:attack=5:release=120:knee=4:makeup=3",
-                  "alimiter=limit=0.9:attack=3:release=50"]
-        return _finish_audio(src, out, chain, a, limit, dur)
-    chain = ["highpass=f=70"]
-    if a.get("noise_reduction", True):
-        chain.append("arnndn=m=sh.rnnn:mix=0.85")          # speech-trained noise removal
-    chain += [
-        "equalizer=f=220:t=q:w=1.0:g=-2",                   # less boxy/muddy
-        "equalizer=f=3200:t=q:w=1.4:g=2",                   # presence / clarity
-        "treble=g=1.5:f=9000",                              # a little air
-        "deesser=i=0.3",
-        "acompressor=threshold=-20dB:ratio=3:attack=10:release=150:makeup=2",
-    ]
-    return _finish_audio(src, out, chain, a, limit, dur)
+    log(f"Audio profile: {a.get('profile', 'classic')}")
+    return _finish_audio(src, out, audio_chain(a.get("profile", "classic"), a), a, limit, dur)
 
 
 def _finish_audio(src: Path, out: Path, chain: list, a: dict, limit: float | None,
-                  dur: float | None = None) -> Path:
+                  dur: float | None = None, quiet: bool = False) -> Path:
     lim = ["-t", limit] if limit else []
     target = f"I={a['target_lufs']}:TP={a['true_peak']}:LRA=11"
-    log("Cleaning audio (noise removal, EQ, compression) — measuring loudness…")
-    STATUS.progress(0.0, "Measuring loudness")
+    p0 = 0.0
+    if any("PREGAIN" in c for c in chain):
+        if not quiet:
+            STATUS.progress(0.0, "Checking your mic level")
+        gain = max(-30.0, min(30.0, -23.0 - raw_loudness(src, limit, dur)))
+        chain = [c.replace("PREGAIN", f"{gain:.1f}dB") for c in chain]
+        p0 = 0.2
+    if not quiet:
+        log("Cleaning audio (noise removal, EQ, compression) — measuring loudness…")
+        STATUS.progress(p0, "Measuring loudness")
     err = ff(lim + ["-i", src, "-vn", "-af", ",".join(chain + [f"loudnorm={target}:print_format=json"]),
-                    "-f", "null", "-"], cwd=MODELS, capture=True, total=dur, span=(0.0, 0.5))
+                    "-f", "null", "-"], cwd=MODELS, capture=True, total=None if quiet else dur,
+             span=(p0, p0 + (1 - p0) / 2))
     m = json.loads(err[err.rfind("{"): err.rfind("}") + 1])
     norm = (f"loudnorm={target}:measured_I={m['input_i']}:measured_TP={m['input_tp']}"
             f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}"
             f":offset={m['target_offset']}:linear=true")
-    log(f"Loudness was {m['input_i']} LUFS → setting to {a['target_lufs']} LUFS.")
-    STATUS.progress(0.5, "Removing noise and setting loudness")
+    if not quiet:
+        log(f"Loudness was {m['input_i']} LUFS → setting to {a['target_lufs']} LUFS.")
+        STATUS.progress(p0 + (1 - p0) / 2, "Removing noise and setting loudness")
     ff(lim + ["-i", src, "-vn", "-af", ",".join(chain + [norm]),
-              "-ar", 48000, "-ac", 2, "-c:a", "pcm_s16le", out], cwd=MODELS, total=dur, span=(0.5, 1.0))
+              "-ar", 48000, "-ac", 2, "-c:a", "pcm_s16le", out], cwd=MODELS,
+       total=None if quiet else dur, span=(p0 + (1 - p0) / 2, 1.0))
     return out
+
+
+SOUND_TEST = [("1 - As recorded", "original", "Your microphone with no cleanup, just set to the same volume."),
+              ("2 - Crisp (what you have now)", "crisp", "Strong noise removal, bright, tightly compressed."),
+              ("3 - Classic", "classic", "The original 1.0 cleanup."),
+              ("4 - Natural (new)", "natural", "Lighter noise removal blended with your real voice, less boxy, gentle compression."),
+              ("5 - Light touch (new)", "light", "The least processing: rumble filter, a little noise removal, a touch of clarity.")]
+
+
+def sound_test(src: Path, info: dict, out: Path, work: Path, cfg: dict, seconds: float = 40.0) -> Path:
+    """Same stretch of the episode in each audio profile, all at the same loudness, to pick by ear."""
+    dur = info["duration"]
+    length = min(seconds, dur)
+    start = max(0.0, min(dur * 0.35, dur - length))
+    tdir = out / "Sound test"
+    tdir.mkdir(exist_ok=True)
+    for old in tdir.glob("*.wav"):
+        old.unlink()
+    clip = work / "soundtest_src.wav"
+    STATUS.progress(0.02, "Cutting 40 seconds from the middle of the episode")
+    ff(["-ss", f"{start:.2f}", "-t", f"{length:.2f}", "-i", src, "-vn", "-ac", 2, "-ar", 48000,
+        "-c:a", "pcm_s16le", clip])
+    a = cfg["audio"]
+    for i, (label, prof, _) in enumerate(SOUND_TEST):
+        STATUS.progress(0.05 + 0.95 * i / len(SOUND_TEST), f"Making “{label[4:]}”")
+        log(f"Sound test: {label}")
+        _finish_audio(clip, tdir / f"{label}.wav", audio_chain(prof, a), a, None, length, quiet=True)
+    clip.unlink(missing_ok=True)
+    (tdir / "Read me.txt").write_text(
+        f"Sound test for {src.name}\n"
+        f"The same {length:.0f} seconds (from {mmss(start)}) in {len(SOUND_TEST)} versions, all at the same volume.\n\n"
+        "Listen with headphones or good speakers. Select a file and press the space bar to play it.\n\n"
+        + "\n".join(f"{l}: {d}" for l, _, d in SOUND_TEST)
+        + "\n\nTell Claude which number sounds best (or if they all sound like a tunnel).\n")
+    return tdir
 
 
 # ───────────────────────── 2. transcript ─────────────────────────
@@ -621,8 +699,9 @@ def render_episode(src: Path, info: dict, clean: Path, words: list[dict], work: 
         pad = round(lh * 0.08)
         m = round(H * 0.03)
         inputs += ["-loop", 1, "-i", ASSETS / "logo.png"]
-        vf += (f"[2:v]scale=-2:{lh - 2 * pad},pad=iw+{2 * pad}:ih+{2 * pad}:{pad}:{pad}:color=black[lg];"
-               f"[base][lg]overlay={m}:{m}:shortest=1[ov];[ov]")
+        # 1.6.0: the logo alone on its transparent background (no black box behind it), same size and spot as before.
+        vf += (f"[2:v]scale=-2:{lh - 2 * pad},format=rgba[lg];"
+               f"[base][lg]overlay={m + pad}:{m + pad}:shortest=1:format=auto[ov];[ov]")
     else:
         vf += "[base]"
     vf += "subtitles=episode.ass:fontsdir=fonts,format=yuv420p[v]"
@@ -890,6 +969,7 @@ def main() -> None:
     ap.add_argument("--shorts-only", action="store_true")
     ap.add_argument("--replan", action="store_true", help="ask Claude for a fresh pick of shorts")
     ap.add_argument("--preview", type=float, help="only process the first N seconds (for testing)")
+    ap.add_argument("--sound-test", action="store_true", help="make short clips in each audio profile to compare")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -908,9 +988,21 @@ def main() -> None:
     limit = args.preview
     duration = min(info["duration"], limit) if limit else info["duration"]
     log(f"{src.name}: {info['width']}x{info['height']}, {duration / 60:.1f} min")
-    if info["height"] < 2000 and not args.episode_only:
+    if info["height"] < 2000 and not args.episode_only and not args.sound_test:
         log("Tip: record in 4K if you can — shorts are cropped from the middle and stay sharper.")
     t0 = time.time()
+
+    if args.sound_test:
+        STATUS.set(state="running", pid=os.getpid(), video=str(src), name=src.name, out=str(out), mode="soundtest",
+                   duration=duration, resolution=f"{info['width']}x{info['height']}", started=t0,
+                   steps=["Sound test"], skipped=[])
+        STATUS.step(1)
+        tdir = sound_test(src, info, out, work, cfg)
+        log(f"Sound test ready in {(time.time() - t0) / 60:.1f} min:\n    {tdir}")
+        STATUS.set(state="done", finished=time.time(), progress=1.0, detail="", soundtest=str(tdir))
+        if IS_MAC:
+            subprocess.run(["open", str(tdir)])
+        return
 
     STATUS.set(state="running", pid=os.getpid(), video=str(src), name=src.name, out=str(out),
                duration=duration, resolution=f"{info['width']}x{info['height']}", started=t0, steps=STEPS,

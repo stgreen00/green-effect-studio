@@ -173,7 +173,7 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/api/open" and d:
             target = {"folder": d.get("out"), "log": d.get("log"), "video": d.get("video"),
-                      "workdrive": d.get("workdrive")}.get(what)
+                      "workdrive": d.get("workdrive"), "soundtest": d.get("soundtest")}.get(what)
             if what == "folder" and target and not os.path.isdir(target):
                 target, what = d.get("video"), "video"
             if target and os.path.exists(target):
@@ -181,13 +181,16 @@ class Handler(BaseHTTPRequestHandler):
                 subprocess.run(cmd, capture_output=True)
                 return self.send_json({"ok": True})
             return self.send_json({"error": "That file isn't there any more."}, 404)
-        if path == "/api/retry" and d:
+        if path in ("/api/retry", "/api/soundtest") and d:
             if busy():
                 return self.send_json({"error": "Wait until the current video is finished."}, 409)
             video = d.get("video")
             if not video or not os.path.exists(video):
                 return self.send_json({"error": "The original video isn't there any more."}, 404)
-            env = {k: v for k, v in os.environ.items() if k not in ("GES_STATUS", "GES_UPDATED", "GES_IDS")}
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("GES_STATUS", "GES_UPDATED", "GES_IDS", "GES_STUDIO_ARGS")}
+            if path == "/api/soundtest" or (d.get("mode") == "soundtest" and path == "/api/retry"):
+                env["GES_STUDIO_ARGS"] = "--sound-test"
             subprocess.Popen(["bash", str(APP / "run.sh"), video], env=env, start_new_session=True,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return self.send_json({"ok": True})

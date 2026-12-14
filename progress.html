@@ -80,6 +80,9 @@ h2 { font: 400 20px/1 "Anton", Impact, sans-serif; letter-spacing: .03em; text-t
 .row button { padding: 8px 12px; font-size: 12px; }
 .chip { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; padding: 3px 8px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
 .chip.done { color: var(--lime); } .chip.failed { color: var(--bad); } .chip.queued { color: var(--yellow); } .chip.running { color: var(--lime); }
+ol.pick { margin: 10px 0 0; padding-left: 1.4em; color: var(--ink-2); }
+ol.pick li::marker { color: var(--lime); font-weight: 800; }
+.rb { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .empty { text-align: center; padding: 50px 20px; color: var(--ink-2); }
 .empty b { display: block; font: 400 28px/1.1 "Anton", Impact, sans-serif; text-transform: uppercase; color: var(--ink); margin-bottom: 8px; }
 .banner { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; color: var(--ink-2); font-size: 14px; margin-bottom: 18px; }
@@ -125,6 +128,7 @@ function when(ts) {
 function now() { return Date.now() / 1000 - clockSkew; }
 
 function overall(r) {
+  if ((r.steps || DEFAULT_STEPS).length !== WEIGHTS.length) return r.state === "done" ? 1 : Number(r.progress || 0);
   const skipped = (r.skipped || []).map(Number), step = Number(r.step || 0), p = Number(r.progress || 0);
   let tot = 0, got = 0;
   WEIGHTS.forEach((w, i) => {
@@ -152,7 +156,7 @@ function stepsHTML(r) {
     } else if (n === step) {
       if (r.state === "running") {
         cls = "now"; icon = "<b>•</b>";
-        const p = Number(r.progress || 0), indet = n === 3 || p <= 0;
+        const p = Number(r.progress || 0), indet = (n === 3 && names.length === 5) || p <= 0;
         st = indet ? dur(now() - (times[n] || now())) : Math.round(p * 100) + "%";
         extra = (r.detail ? `<div class="detail">${esc(r.detail)}</div>` : "") +
           `<div class="bar thin ${indet ? "indet" : ""}"><i style="width:${(p * 100).toFixed(1)}%"></i></div>`;
@@ -179,15 +183,21 @@ function currentHTML(r) {
     let eta = "Working out time left…";
     if (o > 0.04 && el > 30) eta = "About " + dur(el / o - el) + " left";
     h += `<div class="big"><span class="pct">${Math.floor(o * 100)}%</span>` +
-      `<span class="eta">${eta}<small>Running for ${dur(el)} · step ${r.step || 1} of 5</small></span></div>` +
+      `<span class="eta">${eta}<small>Running for ${dur(el)}${(r.steps || DEFAULT_STEPS).length > 1 ? ` · step ${r.step || 1} of ${(r.steps || DEFAULT_STEPS).length}` : ""}</small></span></div>` +
       `<div class="bar"><i style="width:${(o * 100).toFixed(1)}%"></i></div>` + stepsHTML(r) +
       `<p class="note">You can keep using your Mac, or close this page; the work carries on. Keep the Mac awake and plugged in.</p>` +
       logHTML(r, "log-" + r.id, "Technical details");
+  } else if (r.state === "done" && r.mode === "soundtest") {
+    h += `<p class="msg ok">Sound test ready: 5 versions of the same 40 seconds, all at the same volume.</p>` +
+      `<ol class="pick"><li>As recorded</li><li>Crisp (what you have now)</li><li>Classic</li><li>Natural (new)</li><li>Light touch (new)</li></ol>` +
+      `<p class="note">Listen with headphones. In the folder, select a file and press the space bar to play it. Then tell Claude which number sounds best, or if they all sound like a tunnel.</p>` +
+      `<div class="btns"><button class="primary" data-act="open" data-what="soundtest" data-id="${esc(r.id)}">Open the Sound test folder</button></div>`;
   } else if (r.state === "done") {
     const took = r.finished && r.started ? dur(r.finished - r.started) : "";
     h += `<p class="msg ok">Done${took ? " in " + took : ""}. Your episode${Number(r.shorts) ? " and " + r.shorts + " shorts are" : " is"} ready.</p>` +
       stepsHTML(r) + `<div class="btns"><button class="primary" data-act="open" data-what="folder" data-id="${esc(r.id)}">Open the Studio folder</button>` +
-      (r.workdrive ? `<button data-act="open" data-what="workdrive" data-id="${esc(r.id)}">Open the WorkDrive copy</button>` : "") + `</div>`;
+      (r.workdrive ? `<button data-act="open" data-what="workdrive" data-id="${esc(r.id)}">Open the WorkDrive copy</button>` : "") +
+      `<button data-act="soundtest" data-id="${esc(r.id)}">Test sound options</button></div>`;
   } else if (r.state === "failed") {
     h += `<p class="msg bad">Something went wrong${r.step_name ? " during “" + esc(r.step_name) + "”" : ""}.</p>` +
       (r.error ? `<div class="err">${esc(r.error)}</div>` : "") + stepsHTML(r) +
@@ -200,9 +210,11 @@ function currentHTML(r) {
 }
 
 function rowHTML(r) {
-  const label = { done: "Done", failed: "Failed", queued: "Up next", running: "Working" }[r.state] || r.state;
+  const st = r.mode === "soundtest";
+  const label = st && r.state === "done" ? "Sound test" : ({ done: "Done", failed: "Failed", queued: "Up next", running: "Working" }[r.state] || r.state);
   const t = r.finished || r.started || r.queued;
-  const btn = r.state === "done" ? `<button data-act="open" data-what="folder" data-id="${esc(r.id)}">Open folder</button>`
+  const btn = st && r.state === "done" ? `<button data-act="open" data-what="soundtest" data-id="${esc(r.id)}">Open sound test</button>`
+    : r.state === "done" ? `<span class="rb"><button data-act="soundtest" data-id="${esc(r.id)}">Test sound</button> <button data-act="open" data-what="folder" data-id="${esc(r.id)}">Open folder</button></span>`
     : r.state === "failed" ? `<button data-act="retry" data-id="${esc(r.id)}">Try again</button>` : "<span></span>";
   return `<div class="row"><span class="chip ${esc(r.state)}">${esc(label)}</span><div><div class="n">${esc(r.name || "")}</div>` +
     `<div class="w">${t ? when(t) : ""}</div></div>${btn}</div>`;
@@ -226,6 +238,7 @@ function render(data) {
   if (earlier.length) h += "<h2>Earlier</h2><div class='list'>" + earlier.map(rowHTML).join("") + "</div>";
   $("#main").innerHTML = h;
   document.title = current.state === "running" ? `${Math.floor(overall(current) * 100)}% · ${current.step_name || "Working"} · Green Effect Studio`
+    : current.state === "done" && current.mode === "soundtest" ? "♪ Sound test ready · Green Effect Studio"
     : current.state === "done" ? "✓ Done · Green Effect Studio" : current.state === "failed" ? "⚠ Problem · Green Effect Studio" : "Green Effect Studio";
 }
 
@@ -266,6 +279,7 @@ document.addEventListener("click", async (e) => {
     const d = await res.json();
     if (d.error) toast(d.error);
     else if (b.dataset.act === "retry") toast("Starting again…");
+    else if (b.dataset.act === "soundtest") toast("Making the sound test (about a minute)…");
   } catch (_) { toast("Couldn't reach the app."); }
   setTimeout(() => (b.disabled = false), 1500);
 });
