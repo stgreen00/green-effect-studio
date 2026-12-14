@@ -60,6 +60,12 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - **Sound test is now round 2:** 1 As recorded, 2 Light touch (his pick), 3 Light + warm, 4 Light + warmer, 5 Light + full. The labels go into the status file (`choices`) and the progress page lists them from there. When he picks, set `audio.profile` in `config.default.json` to that profile.
 - **Bug fixed:** `clean_audio` reused `.work/clean.wav` even after the profile changed. It now writes `.work/clean.key` (profile, filter chain, loudness target, preview limit) and redoes the audio when the key differs or is missing.
 
+## 1.6.2 (14 Dec 2026): deep profiles, sound test round 3
+- Round 2: "they all kind of sound the same. I need a little bit more bass and it needs to be more deep." The 1.6.1 steps (+2.5 to +5.5 dB at 120-250 Hz) were too small to hear, especially on laptop speakers.
+- New profiles `deep`, `deeper`, `deepest`, `radio` (light cleanup base: highpass 50, arnndn mix 0.4). Measured vs `light` at 60-120 Hz: about +6 / +10 / +14 dB; top end 1-2.5 dB darker; 250-500 Hz kept within about 1 dB of the raw mic. `radio` = deeper-style bass plus 3:1 compression (its consonants come forward).
+- **Sound test round 3:** 1 Light touch (current default), 2 Deep, 3 Deeper, 4 Deepest, 5 Radio voice. The page and Read me now say to use headphones, not laptop speakers.
+- Default is still `light`. When he picks, set `audio.profile` in `config.default.json`. If even `deepest` isn't deep enough, the mic is the limit (built-in mics pick up little below about 150 Hz): suggest a dynamic USB mic close to the mouth, or ask before trying pitch-shifting (it changes his voice).
+
 ## Testing (Linux container)
 - Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.
 - Run `python3 studio.py VIDEO --preview 150` for a quick end-to-end check. Use `--shorts-only` or `--episode-only` to re-render one part.

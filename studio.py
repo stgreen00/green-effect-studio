@@ -253,6 +253,34 @@ AUDIO_PROFILES = {
         "highshelf=f=7000:g=-2.5",                          # softer top
         "acompressor=threshold=-30dB:ratio=1.8:attack=20:release=250:knee=8:makeup=1.5",
         "alimiter=limit=0.95:attack=5:release=80"],
+    # 1.6.2: round 2 "all sound the same, needs more bass and more deep". Big steps vs light:
+    # about +6 / +10 / +14 dB at 60-120 Hz, a darker top end, 400 Hz cut so 250-500 Hz stays within
+    # about 1 dB of the raw mic (the boxy "tunnel" range).
+    "deep": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "lowshelf=f=220:g=7",
+        "equalizer=f=400:t=q:w=1.2:g=-3.5",
+        "highshelf=f=5000:g=-2.5",
+        "alimiter=limit=0.95:attack=5:release=80"],
+    "deeper": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "lowshelf=f=200:g=9",
+        "equalizer=f=100:t=q:w=1:g=2",
+        "equalizer=f=400:t=q:w=1.2:g=-4",
+        "highshelf=f=5000:g=-3.5",
+        "alimiter=limit=0.95:attack=5:release=80"],
+    "deepest": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "lowshelf=f=220:g=12",
+        "equalizer=f=100:t=q:w=1:g=3",
+        "equalizer=f=400:t=q:w=1.4:g=-6",
+        "highshelf=f=4500:g=-5",
+        "alimiter=limit=0.95:attack=5:release=80"],
+    # Deep plus radio-style levelling: fuller and more even, consonants a bit more forward.
+    "radio": lambda nr: ["volume=PREGAIN", "highpass=f=50"] + (["arnndn=m=sh.rnnn:mix=0.4"] if nr else []) + [
+        "lowshelf=f=200:g=9",
+        "equalizer=f=400:t=q:w=1.2:g=-4",
+        "equalizer=f=2500:t=q:w=1.2:g=1",
+        "highshelf=f=6000:g=-4",
+        "acompressor=threshold=-28dB:ratio=3:attack=15:release=200:knee=6:makeup=2",
+        "alimiter=limit=0.95:attack=5:release=80"],
     "original": lambda nr: [],
 }
 
@@ -319,13 +347,13 @@ def _finish_audio(src: Path, out: Path, chain: list, a: dict, limit: float | Non
     return out
 
 
-# Round 2 (1.6.1): he picked Light touch in round 1 (as recorded / crisp / classic / natural / light),
-# but it lacked bass. These go from his pick to the warmest.
-SOUND_TEST = [("1 - As recorded", "original", "Your microphone with no cleanup, just set to the same volume."),
-              ("2 - Light touch (your pick)", "light", "Rumble filter, a little noise removal, a touch of clarity."),
-              ("3 - Light + warm", "light_warm", "Light touch with a little more bass and body."),
-              ("4 - Light + warmer", "light_warmer", "Light touch with clearly more bass and body."),
-              ("5 - Light + full", "light_full", "The most bass and body, a softer top end, very gentle levelling.")]
+# Round 1 (1.6.0) he picked light over crisp/classic/natural. Round 2 (1.6.1) light_warm/warmer/full
+# "all sound the same". Round 3 (1.6.2): his current sound, then much bigger steps of bass and depth.
+SOUND_TEST = [("1 - Light touch (what you have now)", "light", "Your current sound, for comparison."),
+              ("2 - Deep", "deep", "Clearly more bass, slightly darker top end."),
+              ("3 - Deeper", "deeper", "Much more bass and depth."),
+              ("4 - Deepest", "deepest", "The most bass and the darkest top end."),
+              ("5 - Radio voice", "radio", "Deep, plus radio-style levelling: fuller and more even.")]
 
 
 def sound_test(src: Path, info: dict, out: Path, work: Path, cfg: dict, seconds: float = 40.0) -> Path:
@@ -350,7 +378,7 @@ def sound_test(src: Path, info: dict, out: Path, work: Path, cfg: dict, seconds:
     (tdir / "Read me.txt").write_text(
         f"Sound test for {src.name}\n"
         f"The same {length:.0f} seconds (from {mmss(start)}) in {len(SOUND_TEST)} versions, all at the same volume.\n\n"
-        "Listen with headphones or good speakers. Select a file and press the space bar to play it.\n\n"
+        "Listen with headphones, not laptop speakers (they can't play bass). Select a file and press the space bar to play it.\n\n"
         + "\n".join(f"{l}: {d}" for l, _, d in SOUND_TEST)
         + "\n\nTell Claude which number sounds best.\n")
     return tdir
