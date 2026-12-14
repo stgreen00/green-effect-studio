@@ -46,6 +46,7 @@ class Status:
         self.path = Path(p) if p else None
         self.d: dict = {}
         self._last = 0.0
+        self.span = (0.0, 1.0)     # part of the current step that progress() fills (1.8: AI cleanup + finishing)
         if self.path and self.path.exists():
             try:
                 self.d = json.loads(self.path.read_text())
@@ -71,10 +72,12 @@ class Status:
     def step(self, n: int, detail: str = "") -> None:
         done = self.d.get("step_times", {})
         done[str(n)] = time.time()
+        self.span = (0.0, 1.0)
         self.set(step=n, step_name=(self.d.get("steps") or STEPS)[n - 1], progress=0.0, detail=detail, step_times=done)
 
     def progress(self, frac: float, detail: str | None = None) -> None:
-        kw = {"progress": round(min(max(frac, 0.0), 1.0), 4)}
+        lo, hi = self.span
+        kw = {"progress": round(min(max(lo + (hi - lo) * frac, 0.0), 1.0), 4)}
         if detail is not None:
             kw["detail"] = detail
         self.set(force=detail is not None, **kw)
@@ -377,27 +380,46 @@ def raw_loudness(src: Path, limit: float | None, dur: float | None, span=(0.0, 0
 def clean_audio(src: Path, work: Path, cfg: dict, limit: float | None, dur: float | None = None) -> Path:
     out, keyf = work / "clean.wav", work / "clean.key"
     a = cfg["audio"]
+    source, ai_key = src, None
     if a.get("profile") == "custom":
+        use_ai, ai_fail = ai_on(a), ""
+        if use_ai:
+            STATUS.span = (0.0, 0.8)
+            try:
+                source = ai_voice(src, work, limit, dur)
+                ai_key = AI_MODEL
+            except Exception as e:          # never lose the episode over it: fall back to the regular sound
+                use_ai, ai_fail, source = False, str(e)[-200:], src
+                log(f"AI cleanup didn't work ({ai_fail}) — using your regular sound.")
+            STATUS.span = (0.8, 1.0)
         STATUS.progress(0.0, "Checking this recording and picking the sound")
-        rec, notes = recommend_sound(src, probe(src), a)
+        info = probe(src)
+        win = _lab_window({"duration": min(info["duration"], limit or info["duration"])}) if use_ai else None
+        rec, notes = recommend_sound(src, info, a, ai=use_ai, asrc=source if use_ai else None, window=win)
+        if use_ai:
+            notes.insert(0, "AI cleanup: background noise and room echo removed.")
+        if ai_fail:
+            notes.insert(0, "AI cleanup didn't work this time, so your regular sound was used.")
         for n in notes:
             log(f"Sound: {n}")
-        (work / "sound.json").write_text(json.dumps({"sound": rec, "notes": notes}))
-        STATUS.set(sound=rec, sound_notes=notes)
-        chain = custom_chain(rec, a.get("noise_reduction", True))
+        (work / "sound.json").write_text(json.dumps({"sound": rec, "notes": notes, "ai": use_ai}))
+        STATUS.set(sound=rec, sound_notes=notes, ai=use_ai)
+        chain = custom_chain(rec, False if use_ai else a.get("noise_reduction", True))
     else:
         chain = audio_chain(a.get("profile", "classic"), a)
     # 1.6.1: reuse only if made with the same settings (before, a new profile kept the old cached sound).
     key = json.dumps({"profile": a.get("profile", "classic"), "chain": chain, "lufs": a["target_lufs"],
-                      "tp": a["true_peak"], "limit": limit}, sort_keys=True)
+                      "tp": a["true_peak"], "limit": limit, "ai": ai_key}, sort_keys=True)
     if out.exists() and keyf.exists() and keyf.read_text() == key:
         log("Audio already cleaned with these settings — reusing.")
+        STATUS.span = (0.0, 1.0)
         return out
     if out.exists():
         log("Sound settings changed — cleaning the audio again.")
-    log(f"Audio profile: {a.get('profile', 'classic')}")
+    log(f"Audio profile: {a.get('profile', 'classic')}{' + AI cleanup' if ai_key else ''}")
     keyf.unlink(missing_ok=True)
-    _finish_audio(src, out, chain, a, limit, dur)
+    _finish_audio(source, out, chain, a, limit, dur)
+    STATUS.span = (0.0, 1.0)
     keyf.write_text(key)
     return out
 
@@ -490,6 +512,39 @@ SOUND_PRESETS = {      # starting points on the lab page; chest fitted to deepes
 }
 
 
+# 1.8.0 AI cleanup (ai_sound.py, Sidon): removes noise and room echo, which no slider can. When it's on, the
+# sliders shape the AI voice instead of the raw mic (no RNNoise: bg is unused), saved as ai_custom / ai_target.
+from ai_sound import MODEL_ID as AI_MODEL   # in the cache keys (light import: torch loads only when used)
+AI_PRESETS = {         # the 3 AI versions Stephen heard on 14 Dec 2026 (short 01 of S6 EP23); he picked "AI"
+    "AI only": {"bg": 1, "deep": 0, "bass": 0, "boxy": 0, "cupped": 0, "presence": 0, "treble": 0, "level": 0},
+    "AI + warmth": {"bg": 1, "deep": 2, "bass": 5, "boxy": 0, "cupped": 0, "presence": 4, "treble": 2, "level": 0},
+    "AI + chest and clarity": {"bg": 1, "deep": 3, "bass": 8, "boxy": -2, "cupped": 0, "presence": 7, "treble": 3, "level": 0.33},
+}
+
+
+def ai_on(a: dict) -> bool:
+    return a.get("profile") == "custom" and bool(a.get("ai_cleanup", True))
+
+
+def ai_voice(src: Path, work: Path, limit: float | None, dur: float | None = None) -> Path:
+    """The whole recording through the AI cleanup, cached in .work (it's the slow part: about real time)."""
+    import ai_sound
+    out, keyf = work / "ai_voice.wav", work / "ai_voice.key"
+    key = json.dumps({"model": AI_MODEL, "src": [src.stat().st_size, round(src.stat().st_mtime)], "limit": limit})
+    if out.exists() and keyf.exists() and keyf.read_text() == key:
+        log("AI cleanup already done for this recording — reusing.")
+        return out
+    keyf.unlink(missing_ok=True)
+    say = lambda m: (log(m), STATUS.progress(0.0, m))
+    ai_sound.install(_BIN / "uv", say)
+
+    def prog(frac: float, done: float, total: float) -> None:
+        STATUS.progress(frac, f"AI cleanup: {done / 60:.0f} of {total / 60:.0f} min (noise and room echo)")
+    ai_sound.restore(FFMPEG, src, out, None, limit, progress=prog, say=say)
+    keyf.write_text(key)
+    return out
+
+
 def clamp_sound(s: dict | None, around: dict | None = None) -> dict:
     s = s or {}
     out = {}
@@ -564,14 +619,23 @@ def _pregain_cut(src: Path, start: float, length: float) -> str:
     return f"{max(-30.0, min(30.0, -23.0 - v)):.1f}dB"
 
 
-def recommend_sound(src: Path, info: dict, a: dict) -> tuple[dict, list]:
-    """His saved sliders, adjusted so this recording comes out like the one he tuned them on."""
-    base = clamp_sound(a.get("custom"))
-    target, ref_noise = a.get("target"), a.get("ref_noise")
-    nr = a.get("noise_reduction", True)
+def recommend_sound(src: Path, info: dict, a: dict, ai: bool = False, asrc: Path | None = None,
+                    window: tuple[float, float] | None = None) -> tuple[dict, list]:
+    """His saved sliders, adjusted so this recording comes out like the one he tuned them on.
+    ai: use the AI-cleanup sliders and measure the AI voice (asrc) instead of the raw recording."""
+    if ai:
+        base = clamp_sound(a.get("ai_custom") or AI_PRESETS["AI + warmth"])
+        # a target measured on another model's output would pull the sliders the wrong way
+        target = a.get("ai_target") if a.get("ai_target_model") == AI_MODEL else None
+        ref_noise, nr = None, False
+    else:
+        base = clamp_sound(a.get("custom"))
+        target, ref_noise = a.get("target"), a.get("ref_noise")
+        nr = a.get("noise_reduction", True)
     if not (target or ref_noise is not None):
         return base, ["Your current sound. Save your own in the Sound lab and every new recording gets checked and matched to it."]
-    start, length = _lab_window(info)
+    src = asrc or src
+    start, length = window or _lab_window(info)
     pg = _pregain_cut(src, start, length)
     sub = lambda ch: [c.replace("PREGAIN", pg) for c in ch]
     s, notes = dict(base), []
@@ -615,22 +679,75 @@ def sound_lab(src: Path, info: dict, out: Path, cfg: dict) -> Path:
                 ldir / f"{name}.wav"], cwd=MODELS)
         meta.write_text(key)
     rec, notes = recommend_sound(src, info, a)
-    (ldir / "lab.json").write_text(json.dumps({
-        "video": str(src), "name": src.name, "start": start, "length": length,
-        "recommended": rec, "notes": notes, "saved": clamp_sound(a.get("custom")),
-        "profile": a.get("profile"), "has_target": bool(a.get("target")),
-        "presets": SOUND_PRESETS, "ranges": SLIDERS}))
+    lab = {"video": str(src), "name": src.name, "start": start, "length": length,
+           "recommended": rec, "notes": notes, "saved": clamp_sound(a.get("custom")),
+           "profile": a.get("profile"), "has_target": bool(a.get("target")),
+           "presets": SOUND_PRESETS, "ranges": SLIDERS,
+           "ai_on": ai_on(a), "ai_saved": clamp_sound(a.get("ai_custom") or AI_PRESETS["AI + warmth"]),
+           "ai_has_target": bool(a.get("ai_target")) and a.get("ai_target_model") == AI_MODEL, "ai_presets": AI_PRESETS, "ai_ready": False}
+    if _lab_ai_ready(ldir, key):
+        rec, notes = recommend_sound(src, info, a, ai=True, asrc=ldir / "ai_source.wav", window=(0.0, length))
+        lab.update(ai_ready=True, ai_recommended=rec, ai_notes=notes)
+    (ldir / "lab.json").write_text(json.dumps(lab))
     return ldir
 
 
-def save_sound(src: Path, info: dict, s: dict) -> dict:
-    """Make these sliders his sound: write them, plus how they sound on this recording, to config.json."""
+def _lab_ai_ready(ldir: Path, key: str) -> bool:
+    k = ldir / "ai.key"
+    return (ldir / "ai.wav").exists() and (ldir / "ai_source.wav").exists() and k.exists() and \
+        k.read_text() == f"{key}:{AI_MODEL}"
+
+
+def sound_lab_ai(src: Path, info: dict, out: Path, work: Path, cfg: dict) -> Path:
+    """The AI version of the Sound lab minute (ai.wav), then lab.json again with the AI recommendation.
+    Cut from the episode's AI audio when it's there; otherwise the AI cleans just this minute (about a minute)."""
+    import ai_sound
+    ldir = sound_lab(src, info, out, cfg)
+    start, length = _lab_window(info)
+    key = (ldir / "tracks.key").read_text()
+    if not _lab_ai_ready(ldir, key):
+        raw = ldir / "ai_source.wav"
+        whole, wkey = work / "ai_voice.wav", work / "ai_voice.key"
+        made = False
+        if whole.exists() and wkey.exists():
+            try:
+                k = json.loads(wkey.read_text())
+                if k.get("model") == AI_MODEL and k.get("src") == [src.stat().st_size, round(src.stat().st_mtime)] \
+                        and (not k.get("limit") or k["limit"] >= start + length):
+                    ff(["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", whole, "-c:a", "pcm_s16le", raw])
+                    made = True
+            except (ValueError, OSError):
+                pass
+        if not made:
+            ai_sound.install(_BIN / "uv", log)
+            ai_sound.restore(FFMPEG, src, raw, start, length, say=log)
+        pg = _pregain_cut(raw, 0.0, length)
+        ff(["-i", raw, "-ac", 1, "-ar", 48000, "-af", f"volume={pg},highpass=f=50,volume=-6dB",
+            "-c:a", "pcm_s16le", ldir / "ai.wav"])
+        (ldir / "ai.key").write_text(f"{key}:{AI_MODEL}")
+    return sound_lab(src, info, out, cfg)
+
+
+def save_sound(src: Path, info: dict, s: dict, ai: bool | None = None, out: Path | None = None) -> dict:
+    """Make these sliders his sound: write them, plus how they sound on this recording, to config.json.
+    ai True: AI cleanup on, sliders saved for the AI voice. False: AI off, regular sliders. None: as before (1.7)."""
     s = clamp_sound(s)
     start, length = _lab_window(info)
-    pg = _pregain_cut(src, start, length)
-    sub = lambda ch: [c.replace("PREGAIN", pg) for c in ch]
-    target, _ = _analyse(_pcm(src, sub(custom_chain(s)), start, length))
-    _, noise = _analyse(_pcm(src, sub(["volume=PREGAIN", "highpass=f=50"]), start, length))
+    if ai:
+        asrc = (out / "Sound lab" / "ai_source.wav") if out else None
+        if not (asrc and asrc.exists()):
+            raise SystemExit("The AI version of this minute isn't ready yet. Open the Sound lab again.")
+        pg = _pregain_cut(asrc, 0.0, length)
+        target, _ = _analyse(_pcm(asrc, [c.replace("PREGAIN", pg) for c in custom_chain(s, False)], 0.0, length))
+        upd = {"profile": "custom", "ai_cleanup": True, "ai_custom": s, "ai_target": target, "ai_target_model": AI_MODEL}
+    else:
+        pg = _pregain_cut(src, start, length)
+        sub = lambda ch: [c.replace("PREGAIN", pg) for c in ch]
+        target, _ = _analyse(_pcm(src, sub(custom_chain(s)), start, length))
+        _, noise = _analyse(_pcm(src, sub(["volume=PREGAIN", "highpass=f=50"]), start, length))
+        upd = {"profile": "custom", "custom": s, "target": target, "ref_noise": noise}
+        if ai is False:
+            upd["ai_cleanup"] = False
     user = APP / "config.json"
     data = {}
     if user.exists():
@@ -639,11 +756,11 @@ def save_sound(src: Path, info: dict, s: dict) -> dict:
         if not backup.exists():
             shutil.copy2(user, backup)
     au = data.setdefault("audio", {})
-    au.update(profile="custom", custom=s, target=target, ref_noise=noise)
+    au.update(upd)
     tmp = user.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n")
     tmp.replace(user)
-    log(f"Saved your sound: {s} (reference: {src.name})")
+    log(f"Saved your sound{' (AI cleanup on)' if ai else ''}: {s} (reference: {src.name})")
     return s
 
 
@@ -1293,6 +1410,8 @@ def main() -> None:
     ap.add_argument("--sound-test", action="store_true", help="make short clips in each audio profile to compare")
     ap.add_argument("--sound-lab", action="store_true", help="make the two tracks and recommendation for the Sound lab")
     ap.add_argument("--save-sound", metavar="JSON", help="make these slider settings your sound (Sound lab)")
+    ap.add_argument("--sound-lab-ai", action="store_true", help="add the AI-cleanup track to the Sound lab")
+    ap.add_argument("--ai", choices=["on", "off"], help="with --save-sound: AI cleanup on or off")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -1311,15 +1430,19 @@ def main() -> None:
     limit = args.preview
     duration = min(info["duration"], limit) if limit else info["duration"]
     log(f"{src.name}: {info['width']}x{info['height']}, {duration / 60:.1f} min")
-    if info["height"] < 2000 and not (args.episode_only or args.sound_test or args.sound_lab or args.save_sound):
+    if info["height"] < 2000 and not (args.episode_only or args.sound_test or args.sound_lab or args.save_sound or args.sound_lab_ai):
         log("Tip: record in 4K if you can — shorts are cropped from the middle and stay sharper.")
     t0 = time.time()
 
     if args.sound_lab:
         print(sound_lab(src, info, out, cfg) / "lab.json")
         return
+    if args.sound_lab_ai:
+        print(sound_lab_ai(src, info, out, work, cfg) / "lab.json")
+        return
     if args.save_sound:
-        print(json.dumps(save_sound(src, info, json.loads(args.save_sound))))
+        ai = {"on": True, "off": False}.get(args.ai or "")
+        print(json.dumps(save_sound(src, info, json.loads(args.save_sound), ai, out)))
         return
     if args.sound_test:
         STATUS.set(state="running", pid=os.getpid(), video=str(src), name=src.name, out=str(out), mode="soundtest",
@@ -1336,7 +1459,8 @@ def main() -> None:
 
     STATUS.set(state="running", pid=os.getpid(), video=str(src), name=src.name, out=str(out),
                duration=duration, resolution=f"{info['width']}x{info['height']}", started=t0, steps=STEPS,
-               skipped=[4] if args.shorts_only else [5] if args.episode_only else [])
+               skipped=[4] if args.shorts_only else [5] if args.episode_only else [],
+               weights=[0.35, 0.12, 0.08, 0.27, 0.18] if ai_on(cfg["audio"]) else None)
 
     log("━━ Step 1/5 · Clean up audio")
     STATUS.step(1)

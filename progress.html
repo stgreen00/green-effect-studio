@@ -138,10 +138,11 @@ function when(ts) {
 function now() { return Date.now() / 1000 - clockSkew; }
 
 function overall(r) {
-  if ((r.steps || DEFAULT_STEPS).length !== WEIGHTS.length) return r.state === "done" ? 1 : Number(r.progress || 0);
+  const W = (Array.isArray(r.weights) && r.weights.length === WEIGHTS.length) ? r.weights.map(Number) : WEIGHTS;   // 1.8: AI cleanup makes step 1 longer
+  if ((r.steps || DEFAULT_STEPS).length !== W.length) return r.state === "done" ? 1 : Number(r.progress || 0);
   const skipped = (r.skipped || []).map(Number), step = Number(r.step || 0), p = Number(r.progress || 0);
   let tot = 0, got = 0;
-  WEIGHTS.forEach((w, i) => {
+  W.forEach((w, i) => {
     const n = i + 1;
     if (skipped.includes(n)) return;
     tot += w;

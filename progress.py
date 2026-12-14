@@ -140,14 +140,20 @@ def studio(args: list, timeout: int = 600) -> subprocess.CompletedProcess:
                           text=True, timeout=timeout)
 
 
-def lab_info(rid: str) -> tuple[dict, int]:
+def lab_info(rid: str, ai: bool = False) -> tuple[dict, int]:
     d = lab_run(rid)
     if not d:
         return {"error": "Drop a video on the app first. The Sound lab works on your latest episode."}, 404
+    # 1.8: the AI track can take a few minutes the first time (one-time download, then about a minute of work)
     with LAB_LOCK:
-        r = studio([d["video"], "--out", d["out"], "--sound-lab"])
+        try:
+            r = studio([d["video"], "--out", d["out"], "--sound-lab-ai" if ai else "--sound-lab"],
+                       timeout=2400 if ai else 600)
+        except subprocess.TimeoutExpired:
+            return {"error": "That took too long. Close the Sound lab and open it again."}, 500
     if r.returncode:
-        return {"error": "Couldn't prepare the sound lab.", "log": (r.stdout + r.stderr)[-1500:]}, 500
+        return {"error": "Couldn't make the AI version." if ai else "Couldn't prepare the sound lab.",
+                "log": (r.stdout + r.stderr)[-1500:]}, 500
     info = read_json(Path(d["out"]) / "Sound lab" / "lab.json")
     info["id"] = d["id"]
     return info, 200
@@ -188,15 +194,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"runs": runs(), "now": time.time(), "version": ver})
         if path in ("/lab", "/lab.html"):
             return self.send(200, (APP / "lab.html").read_bytes(), "text/html; charset=utf-8")
-        if path == "/api/lab":
+        if path in ("/api/lab", "/api/labai"):
             q = dict(kv.partition("=")[::2] for kv in (self.path.split("?", 1) + [""])[1].split("&") if kv)
-            info, code = lab_info(os.path.basename(q.get("id", "")))
+            info, code = lab_info(os.path.basename(q.get("id", "")), path == "/api/labai")
             return self.send_json(info, code)
         if path.startswith("/api/labaudio/"):
             rid, _, kind = path[len("/api/labaudio/"):].partition("/")
             d = lab_run(os.path.basename(rid)) if rid else {}
             f = Path(d.get("out", "/nonexistent")) / "Sound lab" / f"{kind}"
-            if kind in ("original.wav", "voice.wav") and f.is_file():
+            if kind in ("original.wav", "voice.wav", "ai.wav") and f.is_file():
                 return self.send(200, f.read_bytes(), "audio/wav")
         if path in ("/", "/index.html"):
             return self.send(200, (APP / "progress.html").read_bytes(), "text/html; charset=utf-8")
@@ -238,7 +244,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(sound, dict):
                 return self.send_json({"error": "bad request"}, 400)
             with LAB_LOCK:
-                r = studio([d["video"], "--out", d["out"], "--save-sound", json.dumps(sound)])
+                ai = body.get("ai")
+                r = studio([d["video"], "--out", d["out"], "--save-sound", json.dumps(sound),
+                            *([] if ai is None else ["--ai", "on" if ai else "off"])])
             if r.returncode:
                 return self.send_json({"error": "Couldn't save your sound.", "log": (r.stdout + r.stderr)[-1500:]}, 500)
             return self.send_json({"ok": True})

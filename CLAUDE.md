@@ -27,7 +27,8 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 | `Install.command` | Double-click installer: copies the app to `~/GreenEffectStudio`, downloads ffmpeg and uv, sets up Python, downloads the whisper model, builds the desktop app, checks Claude. |
 | `run.sh` | Run by the desktop app in the background: queue the videos, open the progress window, auto-update, then process each video, with notifications and an error dialog. |
 | `progress.py` / `progress.html` | Progress window (1.5.0): stdlib web server on 127.0.0.1:8765 (next free port up to 8775, saved in `logs/status/server.port`). `studio.py` writes `logs/status/<id>.json` (`Status` class, `GES_STATUS`); the page polls `/api/runs`. Buttons: open folder/log, Try again. Stops itself after 45 idle minutes. |
-| `lab.html` | Sound lab tab (1.7.0): live sliders over two tracks of one minute, saves his sound. See 1.7.0. |
+| `lab.html` | Sound lab tab (1.7.0): live sliders over two tracks of one minute, saves his sound. See 1.7.0. AI toggle + third track since 1.8.0. |
+| `ai_sound.py` | AI cleanup (1.8.0): Sidon speech restoration (noise + room echo), installs torch/transformers on first use. See 1.8.0. |
 | `update.sh` | Self-updater (see above). |
 | `make_app.sh` / `droplet.applescript` | The app, in the Applications folder since 1.7.1 (never the Desktop). `droplet.applescript` is a fixed launcher that runs `launcher.applescript` with `run script`. See 1.7.1. |
 | `launcher.applescript` | What the app does: the Show progress / Pick a video dialog, then `run.sh`. Plain ASCII. Updated like any other file. |
@@ -95,11 +96,22 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - Rollout: his 1.7.0 updater sees `droplet.applescript` change and runs the new `make_app.sh` in the background. If macOS blocks changing an app in Applications (App Management), he runs `~/GreenEffectStudio/Install.command` once. From Terminal, macOS asks to allow it.
 - Untested on a real Mac from here (there's no osacompile on Linux). `make_app.sh` was tested with stub osacompile/sips/iconutil in a fake HOME.
 
+## 1.8.0 (14 Dec 2026): AI cleanup, like Riverside's Magic Audio
+- Stephen: the app "doesn't sound as good as… Riverside… magic audio". Research: Riverside doesn't publish what Magic Audio uses. Free option tested: **Sidon** (`sarulab-speech/sidon-v0.1`, MIT): w2v-BERT 2.0 features + vocoder, 48 kHz out, resynthesizes the voice (removes noise and room echo, rebuilds the top end). On his short 01 of S6 EP23 he heard 1 current / 2 AI / 3 AI + warmth / 4 AI + chest and clarity and said **"AI version is better"** (he didn't say which of 2-4).
+- **`audio.ai_cleanup: true` is the default** (new key; his config.json has none). Only with `profile: "custom"`. `ai_voice()` runs `ai_sound.restore()` on the whole recording into `.work/ai_voice.wav` (key: model id, source size/mtime, preview limit), then the usual `custom_chain(s, nr=False)` + two-pass loudnorm runs on that. Sliders in AI mode are `audio.ai_custom` (default = "AI + warmth"), matched to `ai_target` (only used if `ai_target_model` equals `ai_sound.MODEL_ID`). His 1.7 `custom`/`target` stay for AI off.
+- **Never loses an episode:** any AI error (no internet for the first download, install failure) logs it and falls back to his regular sound, with a note on the Done card.
+- **First use downloads** torch + transformers into `.venv` with `bin/uv` (about 300 MB on a Mac) and the model (about 960 MB, Hugging Face cache). Not in `requirements.txt` on purpose, so updates stay quick and the progress window shows the download.
+- **Chunks:** equal chunks of at most 30 s (the demo uses 96 s). Measured: 96 s chunks peaked near 10 GB of memory and a short last chunk came out 6-7 dB louder (an audible jump). 30 s: about 3.4 GB, level steady within about 0.9 dB, no sync drift (length equal, envelope offset 0 ms at 5/35/65/95 s), tone within 0.7 dB per band of the clip he approved.
+- **Speed:** about 0.65-0.75x real time on 4 CPU threads here. Not measured on his Mac (estimate: 10-25 extra minutes for a 30-minute episode). Step 1 gets a bigger share of the progress bar (`weights` in the status; `Status.span` maps AI 0-80% and finishing 80-100% of step 1).
+- **Sound lab:** AI cleanup On/Off at the top. On: only `ai.wav` plays (Web Audio input `gA`), the noise slider is hidden, AI presets (`AI_PRESETS`). `/api/labai` → `studio.py --sound-lab-ai` makes `Sound lab/ai_source.wav` (raw AI output; cut from `.work/ai_voice.wav` when it covers the minute, else the AI runs on that minute, about 1 minute) and `ai.wav` (pregain, highpass 50, -6 dB). Browser vs ffmpeg on ai.wav: within 0.06 dB per band. Save sends `ai: true/false` (`--save-sound JSON --ai on|off`): on writes `ai_cleanup`, `ai_custom`, `ai_target`, `ai_target_model`; off writes `custom`, `target`, `ref_noise` and `ai_cleanup: false`.
+- Untested on a real Mac: the TorchScript `_cpu.pt` files load on Linux x86; the fallback covers a Mac failure. If the default preset is wrong for him, change `ai_custom` in `config.default.json` only while his config.json has no `ai_custom` (it gets one when he saves in the lab).
+
 ## Testing (Linux container)
 - Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.
 - Run `python3 studio.py VIDEO --preview 150` for a quick end-to-end check. Use `--shorts-only` or `--episode-only` to re-render one part.
 - Check the bash files with `bash -n` and make sure there are no `$var` + non-ASCII sequences.
 - Sound test: `python3 studio.py VIDEO --sound-test`; check each WAV is about -16 LUFS with `ffmpeg -af ebur128`.
+- AI cleanup: `pip install --index-url https://download.pytorch.org/whl/cpu torch` then `pip install transformers` (plain `pip install torch` pulls several GB of CUDA). `--preview 60` runs it; `--sound-lab-ai` makes the lab's AI track.
 - Sound lab: `python3 studio.py VIDEO --sound-lab`, then serve `progress.py` from a fake-HOME copy and drive `/lab?id=` with Playwright; compare `window.__render(s)` with ffmpeg (amerge + pan blend of the two tracks + the EQ part of `custom_chain`).
 - In a fake-HOME test, replace `update.sh` with `exit 0`: buttons in the progress window start `run.sh` without `GES_UPDATED`.
 - `run.sh` + the progress window can be tested against a fake HOME, with stub `caffeinate`, `osascript` and `open` on PATH and `GES_UPDATED=1` (otherwise the updater installs `main` over the test copy). Screenshot the page with Playwright.

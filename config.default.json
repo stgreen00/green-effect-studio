@@ -21,7 +21,11 @@
     },
     "target": null,
     "ref_noise": null,
-    "auto_match": true
+    "auto_match": true,
+    "ai_cleanup": true,
+    "ai_custom": {"bg": 1, "deep": 2, "bass": 5, "boxy": 0, "cupped": 0, "presence": 4, "treble": 2, "level": 0},
+    "ai_target": null,
+    "ai_target_model": null
   },
   "transcription": {
     "mac_model": "mlx-community/whisper-large-v3-turbo",

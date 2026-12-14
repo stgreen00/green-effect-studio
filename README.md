@@ -27,6 +27,11 @@ Drop in a podcast recording and get back a finished episode, captions, podcast a
 
 The first time, macOS may ask to allow notifications or file access. Click **Allow**.
 
+**AI cleanup** (like Riverside's Magic Audio) removes background noise and room echo. It's on by default and runs on your Mac.
+- The first episode with it downloads the AI tools once (about 1.3 GB), so give that one extra time.
+- It adds time to each episode (roughly 10–25 minutes for a 30-minute episode).
+- Turn it on or off, and tune the cleaned voice, in the **Sound lab** tab of the progress window. If it ever fails, your episode still gets made with your regular sound.
+
 ## What you get
 | File | Use it for |
 |---|---|

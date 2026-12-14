@@ -66,6 +66,15 @@ ul.why li::marker { color: var(--lime); }
 .sl span.h { display: block; color: var(--ink-3); font-size: 12px; line-height: 1.35; }
 .sl output { font-weight: 800; color: var(--lime); text-align: right; white-space: nowrap; }
 .sl output small { display: block; color: var(--ink-3); font-weight: 600; font-size: 11px; }
+.aibox { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center; }
+.aibox h2 { margin: 0 0 4px; color: var(--ink); }
+.aibox p { margin: 0; color: var(--ink-3); font-size: 13px; }
+.onoff { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; }
+.onoff button { border: 0; border-radius: 0; padding: 10px 18px; background: var(--panel-2); }
+.onoff button.on { background: var(--lime); color: #0b1205; }
+.aistate { margin-top: 10px; font-size: 13px; color: var(--ink-2); }
+.aistate .spin { width: 16px; height: 16px; border-width: 2px; display: inline-block; vertical-align: -3px; margin: 0 8px 0 0; }
+.sl.off { display: none; }
 input[type=range] { width: 100%; accent-color: var(--lime); height: 28px; }
 .loading { text-align: center; padding: 60px 20px; color: var(--ink-2); }
 .loading b { display: block; font: 400 28px/1.1 "Anton", Impact, sans-serif; text-transform: uppercase; color: var(--ink); margin-bottom: 8px; }
@@ -90,7 +99,9 @@ input[type=range] { width: 100%; accent-color: var(--lime); height: 28px; }
 "use strict";
 /* The sound chain below matches studio.py's custom_chain() step for step (same filter types and settings),
    so what you hear here is what the episode gets. Two tracks of the same minute: "original" (no noise removal)
-   and "voice" (full noise removal). Noise removal = how much of the voice track is used. */
+   and "voice" (full noise removal). Noise removal = how much of the voice track is used.
+   1.8: a third track, "ai" (AI cleanup, ai_sound.py). With AI on, only that track plays and the noise slider is
+   hidden; the EQ shapes the AI voice, as in studio.py (custom_chain(s, nr=False) on .work/ai_voice.wav). */
 const SL = [
   ["bg", "Noise removal", "Room hum and background noise between words", v => Math.round((1 - v) * 100) + "%", 0.01, true],
   ["deep", "Deep bass (chest)", "The lowest part of your voice, about 90 Hz", db, 0.5],
@@ -107,13 +118,14 @@ function db(v) { return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-let L = null, ctx = null, bufO = null, bufV = null, live = null, srcs = [], playing = false, t0 = 0, off = 0;
+let L = null, ctx = null, bufO = null, bufV = null, bufA = null, live = null, srcs = [], playing = false, t0 = 0, off = 0;
 let mode = "rec", mine = null, saved = false;
+let ai = false, aiWant = false, aiLoading = null, mineN = null, mineA = null;   // AI on/off, and "My settings" for each
 const normCache = new Map();
 
 function graph(c) {
-  const gO = c.createGain(), gV = c.createGain(), sum = c.createGain();
-  gO.connect(sum); gV.connect(sum);
+  const gO = c.createGain(), gV = c.createGain(), gA = c.createGain(), sum = c.createGain();
+  gO.connect(sum); gV.connect(sum); gA.connect(sum); gA.gain.value = 0;
   const bq = (type, f, q) => { const b = c.createBiquadFilter(); b.type = type; b.frequency.value = f; if (q) b.Q.value = q; return b; };
   const eq = { deep: bq("peaking", 90, 1), bass: bq("lowshelf", 220), boxy: bq("peaking", 400, 1.4),
                cupped: bq("peaking", 700, 1.2), presence: bq("peaking", 3000, 1.2), treble: bq("highshelf", 7000) };
@@ -123,9 +135,10 @@ function graph(c) {
   let node = sum;
   for (const k of ["deep", "bass", "boxy", "cupped", "presence", "treble"]) { node.connect(eq[k]); node = eq[k]; }
   node.connect(comp); comp.connect(out);
-  return { gO, gV, eq, comp, out, set(s, now) {
+  return { gO, gV, gA, eq, comp, out, set(s, now) {
     const p = (prm, v) => now === undefined ? (prm.value = v) : prm.setTargetAtTime(v, now, 0.03);
-    p(gO.gain, s.bg); p(gV.gain, 1 - s.bg);
+    const a = !!s.ai && !!bufA;
+    p(gO.gain, a ? 0 : s.bg); p(gV.gain, a ? 0 : 1 - s.bg); p(gA.gain, a ? 1 : 0);
     for (const k in eq) p(eq[k].gain, s[k]);
     p(comp.ratio, 1 + 3 * s.level);
   } };
@@ -149,7 +162,7 @@ function lufs(x) {
 async function render(s) {           // the whole minute through the chain, offline (also used by the tests)
   const c = new OfflineAudioContext(1, bufO.length, bufO.sampleRate);
   const gr = graph(c); gr.set(s);
-  for (const [b, g] of [[bufO, gr.gO], [bufV, gr.gV]]) { const n = c.createBufferSource(); n.buffer = b; n.connect(g); n.start(); }
+  for (const [b, g] of s.ai && bufA ? [[bufA, gr.gA]] : [[bufO, gr.gO], [bufV, gr.gV]]) { const n = c.createBufferSource(); n.buffer = b; n.connect(g); n.start(); }
   gr.out.connect(c.destination);
   return (await c.startRendering()).getChannelData(0);
 }
@@ -161,7 +174,8 @@ async function normGain(s) {
   return normCache.get(k);
 }
 
-function current() { return mode === "orig" ? ORIGINAL : mode === "rec" ? L.recommended : mine; }
+function rec() { return ai ? (L.ai_recommended || L.ai_saved) : L.recommended; }
+function current() { return mode === "orig" ? ORIGINAL : { ...(mode === "rec" ? rec() : mine), ai }; }
 
 let applyId = 0;
 async function apply() {
@@ -189,7 +203,8 @@ function ensureCtx() {
 
 function startSources(at) {
   srcs.forEach(n => { try { n.stop(); } catch (_) {} }); srcs = [];
-  for (const [b, g] of [[bufO, live.gO], [bufV, live.gV]]) {
+  for (const [b, g] of [[bufO, live.gO], [bufV, live.gV], [bufA, live.gA]]) {
+    if (!b) continue;
     const n = ctx.createBufferSource(); n.buffer = b; n.loop = true; n.connect(g); n.start(0, at); srcs.push(n);
   }
   t0 = ctx.currentTime; off = at;
@@ -217,7 +232,7 @@ function tick() {
 function sliderHTML() {
   return SL.map(([k, name, help, fmt, step]) => {
     const [lo, hi] = L.ranges[k];
-    return `<div class="sl"><label for="s-${k}"><b>${esc(name)}</b><span class="h">${esc(help)}</span></label>` +
+    return `<div class="sl" id="row-${k}"><label for="s-${k}"><b>${esc(name)}</b><span class="h">${esc(help)}</span></label>` +
       `<input type="range" id="s-${k}" data-k="${k}" min="${lo}" max="${hi}" step="${step}">` +
       `<output id="o-${k}"></output></div>`;
   }).join("");
@@ -225,8 +240,9 @@ function sliderHTML() {
 function showSliders() {
   for (const [k, , , fmt, , inv] of SL) {
     const el = $("#s-" + k); el.value = inv ? 1 - mine[k] : mine[k];
-    $("#o-" + k).innerHTML = esc(fmt(mine[k])) + `<small>Recommended ${esc(fmt(L.recommended[k]))}</small>`;
+    $("#o-" + k).innerHTML = esc(fmt(mine[k])) + `<small>Recommended ${esc(fmt(rec()[k]))}</small>`;
   }
+  $("#row-bg").classList.toggle("off", ai);
 }
 let deb = 0;
 function onSlide(e) {
@@ -235,10 +251,11 @@ function onSlide(e) {
   mine = { ...mine, [k]: k === "bg" ? Math.round((1 - v) * 100) / 100 : v };
   showSliders(); saved = false; $("#savemsg").innerHTML = "";
   if (mode !== "mine") setMode("mine");
-  if (live) live.set(mine, ctx.currentTime);
+  if (ai) mineA = mine; else mineN = mine;
+  if (live) live.set({ ...mine, ai }, ctx.currentTime);
   clearTimeout(deb); deb = setTimeout(apply, 250);
 }
-function usePreset(s, m = "mine") { mine = { ...s }; showSliders(); saved = false; $("#savemsg").innerHTML = ""; setMode(m); }
+function usePreset(s, m = "mine") { mine = { ...s }; if (ai) mineA = mine; else mineN = mine; showSliders(); saved = false; $("#savemsg").innerHTML = ""; setMode(m); }
 
 async function post(url, body) {
   const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-GES": "1" }, body: JSON.stringify(body) });
@@ -246,11 +263,12 @@ async function post(url, body) {
 }
 async function save() {
   const b = $("#save"); b.disabled = true; b.textContent = "Saving…";
-  const [ok, d] = await post("/api/savesound", { id: L.id, sound: mine });
+  const [ok, d] = await post("/api/savesound", { id: L.id, sound: mine, ai });
   b.disabled = false; b.textContent = "Use my settings for every episode";
   if (!ok) { $("#savemsg").innerHTML = `<p class="msg bad">${esc(d.error || "Couldn't save.")}</p>`; return; }
   saved = true;
-  $("#savemsg").innerHTML = `<p class="msg ok">Saved. This is now your sound. New recordings will be checked and matched to it.</p>` +
+  L.ai_on = ai;
+  $("#savemsg").innerHTML = `<p class="msg ok">Saved${ai ? ", with AI cleanup on" : ", with AI cleanup off"}. This is now your sound. New recordings will be checked and matched to it.</p>` +
     `<div class="btns" style="margin-top:12px"><button id="remake">Remake “${esc(L.name)}” with this sound</button></div>`;
   $("#remake").onclick = remake;
 }
@@ -261,8 +279,61 @@ async function remake() {
   $("#savemsg").insertAdjacentHTML("beforeend", `<p class="msg ok">Started. Follow it on the <a href="/" style="color:var(--lime)">Progress</a> tab.</p>`);
 }
 
+function presets() { return ai ? L.ai_presets : L.presets; }
+function presetHTML() {
+  return Object.keys(presets()).map(n => `<button data-p="${esc(n)}">${esc(n)}</button>`).join("") + `<button data-p="">Back to recommended</button>`;
+}
+function notes() { return ai ? (L.ai_notes || []) : (L.notes || []); }
+function showAI() {
+  document.querySelectorAll(".onoff button").forEach(b => b.classList.toggle("on", (b.dataset.ai === "1") === aiWant));
+  $("#presets").innerHTML = presetHTML();
+  $("#why").innerHTML = notes().map(n => `<li>${esc(n)}</li>`).join("");
+  $("#echo").textContent = ai ? "AI cleanup removes the background noise and room echo. The sliders shape the cleaned voice."
+    : "Room echo can't be removed by any slider. Turn on AI cleanup at the top to remove it.";
+  showSliders();
+}
+function setAI(on) {
+  aiWant = on; saved = false; $("#savemsg").innerHTML = "";
+  if (on && !bufA) { showAI(); loadAI(); return; }
+  ai = on && !!bufA;
+  mine = ai ? (mineA || { ...rec() }) : (mineN || { ...L.recommended });
+  showAI(); apply();
+}
+async function loadAI() {
+  if (aiLoading) return aiLoading;
+  const st = $("#aistate");
+  st.innerHTML = `<span class="spin"></span>Making the AI version of this minute. About 1–2 minutes (the first time ever, a few more for a one-time download).`;
+  aiLoading = (async () => {
+    try {
+      if (!L.ai_ready) {
+        const r = await fetch("/api/labai?id=" + encodeURIComponent(L.id));
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || "Couldn't make the AI version.");
+        L = { ...d, id: L.id };
+      }
+      const dec = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
+      bufA = await dec.decodeAudioData(await (await fetch(`/api/labaudio/${encodeURIComponent(L.id)}/ai.wav`)).arrayBuffer());
+      dec.close && dec.close();
+      st.innerHTML = "";
+      if (playing) startSources(pos());
+      if (aiWant) setAI(true);
+    } catch (e) {
+      st.innerHTML = `<span style="color:var(--bad)">${esc(e.message)}</span>`;
+      aiLoading = null; aiWant = false; showAI();
+    }
+  })();
+  return aiLoading;
+}
+window.__ai = async on => { if (on) { aiWant = true; await loadAI(); } setAI(on); };
 function page() {
   $("#main").innerHTML = `
+  <section class="card">
+    <div class="aibox">
+      <div><h2>AI cleanup</h2><p>Like Riverside's Magic Audio: removes background noise and room echo. Runs on your Mac; adds time to each episode.</p></div>
+      <div class="onoff" role="group" aria-label="AI cleanup"><button data-ai="1">On</button><button data-ai="0">Off</button></div>
+    </div>
+    <div class="aistate" id="aistate"></div>
+  </section>
   <section class="card">
     <p class="video">${esc(L.name)}</p>
     <p class="sub">One minute from ${mmss(L.start)}. Every version plays at the same volume. Use headphones.</p>
@@ -275,24 +346,26 @@ function page() {
       <button data-m="rec" class="on">Recommended<small>For this recording</small></button>
       <button data-m="mine">My settings<small>The sliders below</small></button>
     </div>
-    <ul class="why">${(L.notes || []).map(n => `<li>${esc(n)}</li>`).join("")}</ul>
+    <ul class="why" id="why"></ul>
   </section>
   <section class="card">
     <h2>Play with your sound</h2>
-    <div class="presets">${Object.keys(L.presets).map(n => `<button data-p="${esc(n)}">${esc(n)}</button>`).join("")}<button data-p="">Back to recommended</button></div>
+    <div class="presets" id="presets"></div>
     <div id="sliders">${sliderHTML()}</div>
     <div class="btns" style="margin-top:18px"><button class="primary" id="save">Use my settings for every episode</button></div>
     <div id="savemsg"></div>
-    <p class="note">Moving a slider switches you to “My settings”. Room echo can't be removed by any slider: if it still sounds like a tunnel, a mic closer to your mouth is the fix.</p>
+    <p class="note">Moving a slider switches you to “My settings”. <span id="echo"></span></p>
   </section>`;
   $("#play").onclick = toggle;
   $("#pos").onclick = seek;
   document.querySelectorAll(".seg button").forEach(b => b.onclick = () => setMode(b.dataset.m));
-  document.querySelectorAll(".presets button").forEach(b => b.onclick = () => b.dataset.p ? usePreset(L.presets[b.dataset.p]) : usePreset(L.recommended, "rec"));
+  $("#presets").onclick = e => { const b = e.target.closest("button"); if (b) b.dataset.p ? usePreset(presets()[b.dataset.p]) : usePreset(rec(), "rec"); };
+  document.querySelectorAll(".onoff button").forEach(b => b.onclick = () => setAI(b.dataset.ai === "1"));
   $("#sliders").addEventListener("input", onSlide);
   $("#save").onclick = save;
   document.addEventListener("keydown", e => { if (e.code === "Space" && e.target.tagName !== "INPUT" && e.target.tagName !== "BUTTON") { e.preventDefault(); toggle(); } });
-  showSliders(); tick();
+  showAI(); tick();
+  if (L.ai_on) setAI(true);
 }
 
 async function load() {
@@ -305,7 +378,7 @@ async function load() {
     const get = async k => dec.decodeAudioData(await (await fetch(`/api/labaudio/${encodeURIComponent(L.id)}/${k}.wav`)).arrayBuffer());
     [bufO, bufV] = await Promise.all([get("original"), get("voice")]);
     dec.close && dec.close();
-    mine = { ...L.recommended };
+    mine = mineN = { ...L.recommended };
     page();
     document.title = "Sound lab · " + L.name;
   } catch (e) {
