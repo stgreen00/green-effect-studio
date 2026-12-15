@@ -157,9 +157,15 @@ def lab_info(rid: str, ai: bool = False) -> tuple[dict, int]:
     if r.returncode:
         return {"error": "Couldn't make the AI version." if ai else "Couldn't prepare the sound lab.",
                 "log": (r.stdout + r.stderr)[-1500:]}, 500
-    info = read_json(Path(d["out"]) / "Sound lab" / "lab.json")
+    info = read_json(lab_dir(d) / "lab.json")
     info["id"] = d["id"]
     return info, 200
+
+
+def lab_dir(d: dict) -> Path:
+    """1.11: the Sound lab lives in the episode's scratch folder on the Mac, not in WorkDrive."""
+    out = d.get("out") or "/nonexistent"
+    return (library.scratch_for(out) if os.path.isdir(out) else Path(out)) / "Sound lab"
 
 
 # ───────────────────────── episodes (1.9) ─────────────────────────
@@ -168,6 +174,7 @@ PENDING: dict[str, dict] = {}         # token -> {"paths": [...], "forget": [...
 PENDING_LOCK = threading.Lock()
 GRACE = 12                            # seconds Undo works before things go to the Trash
 TRASH_ERRORS: list[str] = []          # what the Mac wouldn't move to the Trash (shown once on the page)
+MOVED_NOTE: list[str] = []            # episodes just moved from the Mac to WorkDrive (shown once)
 
 
 def osa_choose_folder(prompt: str, default: str = "") -> str:
@@ -194,6 +201,13 @@ def library_data() -> dict:
             library.migrate(cfg, log=lambda *_: None)
         except Exception:  # noqa: BLE001  shown as before; studio.py tries again on the next video
             pass
+    if not busy():        # 1.11: episodes made while WorkDrive wasn't there go there now
+        try:
+            moved = library.sync_pending(cfg, log=lambda *_: None)
+        except Exception:  # noqa: BLE001  tried again next time
+            moved = []
+        if moved:
+            MOVED_NOTE.extend(os.path.basename(m) for m in moved)
     d = library.scan(cfg)
     with PENDING_LOCK:
         gone = {p for v in PENDING.values() for p in v["paths"]} | {f for v in PENDING.values() for f in v["forget"]}
@@ -219,6 +233,8 @@ def library_data() -> dict:
     d["busy"] = bool(active)
     d["trash_errors"] = [os.path.basename(p) for p in TRASH_ERRORS]
     TRASH_ERRORS.clear()
+    d["moved"] = list(MOVED_NOTE)
+    MOVED_NOTE.clear()
     return d
 
 
@@ -353,17 +369,16 @@ def library_post(path: str, body: dict) -> tuple[dict, int]:
             library.write_meta(new, name=e["name"], recorded=e.get("date"))
         return {"ok": True}, 200
     if path == "/api/library/where":
-        new = osa_choose_folder("Where should new episodes go?", str(library.root(cfg)))
+        # 1.11: picks the WorkDrive folder for the episodes (normally found by itself)
+        start = library.studio_home(cfg, search=False) or (library.wd_roots() or [Path.home()])[0]
+        new = osa_choose_folder("Pick the WorkDrive folder for your episodes", str(start))
         if not new:
             return {"ok": False}, 200
-        user = APP / "config.json"
         try:
-            c = json.loads(user.read_text()) if user.exists() else {}
-        except ValueError:
-            return {"error": "config.json has a typo, so the setting wasn't saved."}, 500
-        c.setdefault("library", {})["folder"] = new
-        library.write_json(user, c)
-        return {"ok": True, "folder": new}, 200
+            library.set_studio_home(Path(new))
+        except OSError as e:
+            return {"error": f"Couldn't use that folder ({e})."}, 500
+        return {"ok": True, "folder": new, "label": library.label(Path(new))}, 200
     return {"error": "not found"}, 404
 
 
@@ -405,20 +420,22 @@ def short_file(eid: str, n: str) -> Path | None:
         return None
     sdir = Path(e["folder"]) / "Shorts"
     for f in sorted(sdir.glob(f"{n} - *.mp4")):
-        orig = sdir / ".originals" / f.name
-        return orig if orig.is_file() else f
+        for orig in (library.data_dir(e["folder"]) / "Before trimming" / f.name, sdir / ".originals" / f.name):
+            if orig.is_file():
+                return orig
+        return f
     return None
 
 
 def short_thumb(eid: str, n: str) -> Path | None:
-    """A still from the short for the shelf, made once and kept in Shorts/.trim/."""
+    """A still from the short for the shelf, made once and kept in the episode's scratch folder on the Mac."""
     f = short_file(eid, n)
-    if not f:
+    e = library.find(eid, library.config()) if f else None
+    if not f or not e:
         return None
-    sdir = f.parent.parent if f.parent.name == ".originals" else f.parent
-    jpg = sdir / ".trim" / f"{f.stem}.jpg"
+    jpg = library.scratch_for(e["folder"]) / ".thumbs" / f"{f.stem}.jpg"
     if not jpg.exists() or jpg.stat().st_mtime < f.stat().st_mtime:
-        jpg.parent.mkdir(exist_ok=True)
+        jpg.parent.mkdir(parents=True, exist_ok=True)
         ff = APP / "bin" / "ffmpeg"
         subprocess.run([str(ff) if ff.exists() else "ffmpeg", "-v", "error", "-y", "-ss", "0.8", "-i", str(f),
                         "-frames:v", "1", "-vf", "scale=216:-2", str(jpg)], capture_output=True, timeout=60)
@@ -513,7 +530,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/labaudio/"):
             rid, _, kind = path[len("/api/labaudio/"):].partition("/")
             d = lab_run(os.path.basename(rid)) if rid else {}
-            f = Path(d.get("out", "/nonexistent")) / "Sound lab" / f"{kind}"
+            f = lab_dir(d) / kind if d else Path("/nonexistent")
             if kind in ("original.wav", "voice.wav", "ai.wav") and f.is_file():
                 return self.send(200, f.read_bytes(), "audio/wav")
         if path in ("/episodes", "/episodes.html"):
@@ -622,6 +639,10 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve() -> None:
     STATUS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        library.restore_settings(log=lambda *_: None)     # 1.11: a new Mac gets his settings back
+    except Exception:  # noqa: BLE001
+        pass
     httpd = None
     for port in PORTS:
         try:

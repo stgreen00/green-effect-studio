@@ -23,20 +23,28 @@ Drop in a podcast recording and get back a finished episode, captions, podcast a
 3. A **progress window** opens in your browser: percent done, time left, and each step as it happens. Keep your Mac open and plugged in; it won't go to sleep while working.
    - To bring it back later, double-click **Green Effect Studio** and choose **Show progress**.
    - If something goes wrong, it shows what happened and a **Try again** button.
-4. When it's done (about 5–10 minutes), the episode's folder opens. Each episode gets **one folder** in **Movies › Green Effect Episodes**, and your recording is moved inside it.
+4. When it's done (about 5–10 minutes), the episode's folder opens. Each episode gets **one folder in WorkDrive** (**Videos To Be Posted - Shared With Amanda › Green Effect - Green Effect Studio**), and your recording is moved inside it.
+   - The heavy work happens on your Mac; the finished files move to WorkDrive in one go at the end.
+   - If WorkDrive isn't found (TrueSync not running), the episode is saved on your Mac for now and moves to WorkDrive by itself later.
+
+**WorkDrive and a new laptop**
+- The app finds its WorkDrive folder by the **_Green Effect Studio settings** folder inside it. You can rename or move the folders around it: nothing breaks. Don't delete that settings folder.
+- Your settings (your sound, brand) are copied there after every episode.
+- On a new Mac: sign in to WorkDrive TrueSync, then run the installer. The app puts your settings back and lists your past episodes. Remake and Trim work too.
 
 **Episodes tab** (in the progress window): every recording you've dropped, by year and month.
-- Open the folder, full episode, MP3, show notes, shorts or WorkDrive copy with one click.
+- Open the folder, full episode, MP3, show notes or shorts with one click.
 - **★ Keep** the ones that matter. **Clean up…** moves old tests and leftover files (sound tests, Sound lab tracks, working files) from the others to the Trash.
 - Tick several to keep, clean, remake with your sound, or delete them at once.
 - Everything goes to your Mac's **Trash**, never deleted for good. **Undo** works for a few seconds.
-- Recordings on another drive or in WorkDrive/iCloud stay where they are; the episode links to them.
+- Recordings on another drive or in iCloud stay where they are; the episode links to them.
+- Episodes from before 1.11 (on the Mac only) show **On this Mac**, with a **Delete them…** button. To keep one, Remake it: it moves to WorkDrive first.
 
 **Trim shorts tab:** cut words out of a short, or make it start later or end sooner.
 - Click a word, then another, to select everything between them (or drag across). Press **Cut selected** or the Delete key.
 - Filler words like "um" are underlined. **Start at / End after** trim the ends.
 - **Play with cuts** plays the short as it will be saved. **Undo**, **Put back** and **Undo all cuts** fix mistakes.
-- **Save this short** makes the new version in under a minute. It updates the short's transcript and show notes length, and the WorkDrive copy.
+- **Save this short** makes the new version in under a minute. It updates the short's transcript and show notes length.
 - The original is always kept: **Undo all cuts**, then **Save**, brings it back. **Remake** keeps your cuts when a short's words haven't changed.
 
 The first time, macOS may ask to allow notifications or file access. Click **Allow**.
@@ -60,6 +68,7 @@ The first time, macOS may ask to allow notifications or file access. Click **All
 - **Updates install themselves.** Each time you drop a video, the app checks GitHub for a newer version, installs it and then runs your episode. When that happens you'll see a notification saying "Updated to version …".
 - **What stays untouched:** your settings (`config.json`), your Claude sign-in, your logs and your videos.
 - **1.9:** the first video after this update moves your older `<video name> - Studio` folders (and their recordings) into Movies › Green Effect Episodes.
+- **1.11:** new episodes go to WorkDrive. The separate "Green Effect - Shorts to review" copy stopped (everything is in the episode folder now); delete that old folder in WorkDrive whenever you like.
 - **If you're offline:** it skips the check and uses the version you have.
 - **Code:** https://github.com/stgreen00/green-effect-studio
 

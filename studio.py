@@ -1333,9 +1333,10 @@ def find_workdrive(cfg: dict) -> Path | None:
 
 
 def deliver(shorts: list[dict], sdir: Path, stem: str, cfg: dict) -> Path | None:
-    """Copy the shorts and their transcripts into WorkDrive (via TrueSync) for review."""
+    """1.4's extra copy of the shorts for Amanda's review. Off since 1.11 (deliver.shorts_review_copy): the
+    whole episode is in WorkDrive now."""
     d = cfg.get("deliver", {})
-    if not d.get("copy_to_workdrive", True) or not shorts:
+    if not d.get("shorts_review_copy", False) or not d.get("copy_to_workdrive", True) or not shorts:
         return None
     base = find_workdrive(cfg)
     if base is None:
@@ -1430,22 +1431,43 @@ def main() -> None:
     ap.add_argument("--ai", choices=["on", "off"], help="with --save-sound: AI cleanup on or off")
     args = ap.parse_args()
 
+    try:
+        library.restore_settings(log)      # 1.11: a new Mac gets his settings back from WorkDrive
+    except Exception as e:  # noqa: BLE001
+        log(f"Couldn't check WorkDrive for saved settings ({e}).")
     cfg = load_config()
     src = args.video.expanduser().resolve()
     if not src.exists():
         raise SystemExit(f"Can't find {src}")
     stem = src.stem
+    # 1.11: the episode folder ("home") is in WorkDrive; everything is made in its scratch folder on the Mac
+    # ("out") and the finished files move into the episode folder at the end (library.publish).
     if args.out:
         out = args.out.expanduser().resolve()
+        home = out if library.is_home(out) else None
     else:
-        # 1.9: one folder per episode in the library, with the recording moved inside
+        # 1.9: one folder per episode, with the recording moved inside
         try:
             library.migrate(cfg, log)
         except Exception as e:  # noqa: BLE001  tidying old episodes must never stop a new one
             log(f"Couldn't move older episodes into the library ({e}).")
-        src, out = library.adopt(src, cfg, log)
-        out = out.resolve()
-        STATUS.set(video=str(src), name=src.name, out=str(out))
+        try:
+            library.sync_pending(cfg, log)
+        except Exception as e:  # noqa: BLE001
+            log(f"Couldn't move earlier episodes to WorkDrive yet ({e}).")
+        src, home = library.adopt(src, cfg, log)
+        home = home.resolve()
+    if home:
+        home.mkdir(parents=True, exist_ok=True)
+        out = library.settle(home, log)
+        try:
+            library.clean_stages(keep={out.name})
+        except OSError:
+            pass
+    shown = home or out
+    if not args.out:
+        STATUS.set(video=str(src), name=src.name, out=str(shown), stage=str(out),
+                   where=library.where(shown, library.studio_home(cfg, search=False)))
     work = out / ".work"
     work.mkdir(parents=True, exist_ok=True)
     fonts_link = work / "fonts"
@@ -1455,8 +1477,8 @@ def main() -> None:
     info = probe(src)
     limit = args.preview
     duration = min(info["duration"], limit) if limit else info["duration"]
-    if not args.out:
-        library.write_meta(out, name=stem, video=str(src), recorded=library.recorded(src),
+    if home:
+        library.write_meta(home, name=stem, video=str(src), recorded=library.recorded(src),
                            duration=round(info["duration"], 1), preview=limit or 0)
     log(f"{src.name}: {info['width']}x{info['height']}, {duration / 60:.1f} min")
     if info["height"] < 2000 and not (args.episode_only or args.sound_test or args.sound_lab or args.save_sound or args.sound_lab_ai):
@@ -1472,9 +1494,13 @@ def main() -> None:
     if args.save_sound:
         ai = {"on": True, "off": False}.get(args.ai or "")
         print(json.dumps(save_sound(src, info, json.loads(args.save_sound), ai, out)))
+        try:
+            library.backup_settings(load_config(), log=lambda *_: None)
+        except Exception:  # noqa: BLE001
+            pass
         return
     if args.sound_test:
-        STATUS.set(state="running", pid=os.getpid(), video=str(src), name=src.name, out=str(out), mode="soundtest",
+        STATUS.set(state="running", pid=os.getpid(), video=str(src), name=src.name, out=str(shown), mode="soundtest",
                    duration=duration, resolution=f"{info['width']}x{info['height']}", started=t0,
                    steps=["Sound test"], skipped=[])
         STATUS.step(1)
@@ -1482,13 +1508,13 @@ def main() -> None:
         log(f"Sound test ready in {(time.time() - t0) / 60:.1f} min:\n    {tdir}")
         STATUS.set(state="done", finished=time.time(), progress=1.0, detail="", soundtest=str(tdir),
                    choices=[l[4:] for l, _, _ in SOUND_TEST])
-        if not args.out:
-            library.write_meta(out, soundtest=time.time())
+        if home:
+            library.write_meta(home, soundtest=time.time())
         if IS_MAC:
             subprocess.run(["open", str(tdir)])
         return
 
-    STATUS.set(state="running", pid=os.getpid(), video=str(src), name=src.name, out=str(out),
+    STATUS.set(state="running", pid=os.getpid(), video=str(src), name=src.name, out=str(shown),
                duration=duration, resolution=f"{info['width']}x{info['height']}", started=t0, steps=STEPS,
                skipped=[4] if args.shorts_only else [5] if args.episode_only else [],
                weights=[0.35, 0.12, 0.08, 0.27, 0.18] if ai_on(cfg["audio"]) else None)
@@ -1517,10 +1543,10 @@ def main() -> None:
         sdir = out / "Shorts"
         sdir.mkdir(exist_ok=True)
         import trim
-        trims = trim.keep_edits(sdir)    # 1.10: trims he saved, put back on the new shorts if the words match
+        trims = trim.keep_edits(shown / "Shorts")   # 1.10: trims he saved, put back on the new shorts if the words match
         for old in [*sdir.glob("[0-9][0-9] - *.mp4"), *sdir.glob("[0-9][0-9] - *.txt")]:  # clear an earlier run
             old.unlink()
-        for d in (sdir / ".trim", sdir / ".originals"):
+        for d in (sdir / ".trim", sdir / ".originals", trim.tdir(sdir), trim.originals(sdir)):
             shutil.rmtree(d, ignore_errors=True)
         picks = sorted(data.get("shorts", []), key=lambda x: -int(x.get("score", 0)))
         picks = [p for p in picks if float(p["start"]) < duration][: shorts_target(cfg, duration)]
@@ -1531,7 +1557,7 @@ def main() -> None:
 
     delivered = None
     retrimmed: dict = {}
-    STATUS.progress(1.0, "Transcripts, WorkDrive copy and show notes")
+    STATUS.progress(1.0, "Transcripts and show notes")
     if done_shorts:
         (out / "Shorts" / "All shorts - transcripts.txt").write_text(
             "\n\n----------\n\n".join(short_text(sh) for sh in done_shorts) + "\n")
@@ -1552,16 +1578,25 @@ def main() -> None:
         trim.refresh_notes(out, name, length, True)
     made.append(notes)
 
-    log(f"Done in {(time.time() - t0) / 60:.1f} min. Everything is in:\n    {out}")
+    if home:
+        STATUS.progress(1.0, "Saving to WorkDrive" if library.in_cloud(home) else "Saving")
+        try:
+            library.publish(out, home, log, shorts=not args.episode_only)
+        except OSError as e:
+            raise SystemExit(f"Couldn't move the finished files into {home} ({e}). They are safe in {out}. "
+                             "Press Try again.")
+        library.write_meta(home, finished=time.time(), shorts=len(done_shorts), workdrive=str(delivered or ""))
+        try:
+            library.backup_settings(cfg, log)
+        except Exception as e:  # noqa: BLE001
+            log(f"Couldn't back up your settings ({e}).")
+    log(f"Done in {(time.time() - t0) / 60:.1f} min. Everything is in:\n    {shown}")
     STATUS.set(state="done", finished=time.time(), progress=1.0, detail="",
                shorts=len(done_shorts), workdrive=str(delivered or ""))
-    if not args.out:
-        library.write_meta(out, finished=time.time(), shorts=len(done_shorts),
-                           workdrive=str(delivered or ""))
     for p in made:
         print(f"      • {p.name}")
     if IS_MAC:
-        subprocess.run(["open", str(out)])
+        subprocess.run(["open", str(shown)])
 
 
 if __name__ == "__main__":

@@ -1,24 +1,32 @@
 #!/usr/bin/env python3
-"""Green Effect Studio episode library (1.9.0). Standard library only: used by studio.py and progress.py.
+"""Green Effect Studio episode library (1.9.0, WorkDrive home since 1.11.0). Standard library only: used by
+studio.py, trim.py and progress.py.
 
-One folder per episode in the library folder (default Movies › Green Effect Episodes). The recording is
-moved inside when it's dropped on the app, next to everything the app makes for it:
+Since 1.11 every episode lives in WorkDrive, in the studio folder (by default
+Videos To Be Posted - Shared With Amanda › Green Effect - Green Effect Studio):
 
-    Green Effect Episodes/
+    Green Effect - Green Effect Studio/
+      _Green Effect Studio settings/        the app finds the studio folder by this marker (so it can be
+        studio.json, config.json            renamed or moved anywhere in WorkDrive), plus a backup of his
+                                            settings for a new laptop
       S6 EP24/
         S6 EP24.mov                         the recording
         S6 EP24 - Full Episode (captions).mp4, … - Podcast Audio.mp3, … - Show Notes.md, Shorts/
-        Sound test/, Sound lab/             only if used
-        .work/                              saved steps (re-runs are fast)
-        .episode.json                       name, recording, date, kept …
+        Studio data/                        episode.json, transcript.json, plan.json, sound.json, Trim/,
+                                            Before trimming/ (what a remake or a new laptop needs)
 
-logs/library.json remembers every episode folder, also ones outside the library, so a folder that was
-moved shows up as "Folder not found" instead of disappearing. Nothing is ever deleted for good: the app
-moves things to the Mac's Trash.
+The heavy work happens on the Mac in a scratch folder (~/Library/Caches/Green Effect Studio/<uid>: audio
+caches, Sound test, Sound lab), and the finished files move into WorkDrive in one go at the end. If WorkDrive
+isn't found, the episode is made in the folder on the Mac (Movies › Green Effect Episodes) and marked
+"pending"; it moves to WorkDrive by itself the next time WorkDrive is there.
+
+logs/library.json remembers every episode folder, so a folder that was moved shows up as "Folder not found"
+instead of disappearing. Nothing is ever deleted for good: the app moves things to the Mac's Trash.
 """
 from __future__ import annotations
 
 import fcntl
+import filecmp
 import hashlib
 import json
 import os
@@ -32,11 +40,20 @@ LOGS = APP / "logs"
 STATUS_DIR = LOGS / "status"
 REGISTRY = LOGS / "library.json"
 MIGRATED = LOGS / "library.migrated"
-META = ".episode.json"
+WD_CACHE = LOGS / "workdrive.json"
+META = ".episode.json"                      # 1.9/1.10 episode info (hidden); still read
+DATA = "Studio data"                        # 1.11: visible, so WorkDrive surely syncs it
+META_FILE = "episode.json"
+DATA_FILES = ("transcript.json", "plan.json", "sound.json")   # kept with the episode: a remake needs no redo
+MARKER = "_Green Effect Studio settings"
+MARKER_FILE = "studio.json"
 DEFAULT_FOLDER = "~/Movies/Green Effect Episodes"
 VIDEO_EXT = {".mov", ".mp4", ".m4v", ".mkv", ".avi", ".mts", ".webm"}
 BIG = 1_000_000                 # .work files above this are "working files"; small ones (transcript, plan) stay
 HOME = Path.home()
+STAGE_ROOT = HOME / "Library" / "Caches" / "Green Effect Studio"
+STAGE_DAYS = 30                 # scratch folders untouched this long are removed (all of it can be made again)
+KEEP_LOCAL = ("Sound test", "Sound tests", "Sound lab")     # stay in the scratch folder, never go to WorkDrive
 
 
 # ───────────────────────── basics ─────────────────────────
@@ -68,6 +85,7 @@ def write_json(p: Path, d: dict) -> None:
 
 
 def root(cfg: dict | None = None) -> Path:
+    """The episodes folder on this Mac (1.9's library; since 1.11 only used while WorkDrive isn't there)."""
     lib = ((cfg or config()).get("library") or {}).get("folder") or DEFAULT_FOLDER
     return Path(os.path.expanduser(lib))
 
@@ -77,9 +95,27 @@ def ep_id(folder) -> str:
 
 
 def in_cloud(p) -> bool:
-    """WorkDrive, iCloud Drive and other synced folders: moving out of them would take files away from others."""
+    """WorkDrive, iCloud Drive and other synced folders."""
     s = str(p)
-    return "/Library/CloudStorage/" in s or "/Library/Mobile Documents/" in s
+    return "/Library/CloudStorage/" in s or "/Library/Mobile Documents/" in s or s.startswith(str(HOME / "Zoho WorkDrive"))
+
+
+def cloud_root(p) -> Path | None:
+    """The synced folder p is in (~/Library/CloudStorage/<service>, iCloud, ~/Zoho WorkDrive…), else None."""
+    p = Path(p)
+    for base in (HOME / "Library" / "CloudStorage", HOME / "Library" / "Mobile Documents"):
+        try:
+            rel = p.relative_to(base)
+        except ValueError:
+            continue
+        return base / rel.parts[0] if rel.parts else None
+    try:
+        rel = p.relative_to(HOME)
+        if rel.parts and rel.parts[0].startswith("Zoho WorkDrive"):
+            return HOME / rel.parts[0]
+    except ValueError:
+        pass
+    return None
 
 
 def _dev(p: Path) -> int | None:
@@ -99,9 +135,12 @@ def same_disk(a, b) -> bool:
 
 
 def movable(p, lib: Path) -> bool:
-    """Moving is a rename: instant, and only on the same disk. Recordings on another drive or in a synced
-    folder stay where they are (the episode links to them)."""
-    return not in_cloud(p) and same_disk(p, lib)
+    """Moving is a rename: instant, and only on the same disk. Recordings on another drive or in another synced
+    folder (iCloud, another WorkDrive) stay where they are, and the episode links to them."""
+    if not same_disk(p, lib):
+        return False
+    c = cloud_root(p)
+    return c is None or c == cloud_root(lib)
 
 
 def safe_name(name: str) -> str:
@@ -153,8 +192,39 @@ def big_work_files(folder: Path) -> list[Path]:
     return out
 
 
+def move(src, dest) -> None:
+    """A rename when possible (instant); else copy, check the size, then remove the original."""
+    src, dest = Path(src), Path(dest)
+    try:
+        os.rename(src, dest)
+        return
+    except OSError:
+        if os.path.lexists(dest) or not os.path.lexists(src):
+            raise
+    if src.is_dir() and not src.is_symlink():
+        shutil.copytree(src, dest, symlinks=True)
+        if size_of(dest) != size_of(src):
+            shutil.rmtree(dest, ignore_errors=True)
+            raise OSError(f"the copy of {src.name} came out a different size")
+        shutil.rmtree(src)
+    else:
+        shutil.copy2(src, dest, follow_symlinks=False)
+        if os.lstat(dest).st_size != os.lstat(src).st_size:
+            dest.unlink(missing_ok=True)
+            raise OSError(f"the copy of {src.name} came out a different size")
+        src.unlink()
+
+
+def remove(p) -> None:
+    p = Path(p)
+    if p.is_dir() and not p.is_symlink():
+        shutil.rmtree(p)
+    elif os.path.lexists(p):
+        p.unlink()
+
+
 class Lock:
-    """One library change at a time (studio.py and the progress window can both touch it)."""
+    """One library change at a time (studio.py and the progress window can both touch it). Not re-entrant."""
 
     def __enter__(self):
         LOGS.mkdir(parents=True, exist_ok=True)
@@ -165,6 +235,185 @@ class Lock:
     def __exit__(self, *a):
         fcntl.flock(self.f, fcntl.LOCK_UN)
         self.f.close()
+
+
+# ───────────────────────── where episodes live: the WorkDrive studio folder (1.11) ─────────────────────────
+
+def wd_roots() -> list[Path]:
+    """WorkDrive TrueSync on this Mac (the CloudStorage place, and the older ~/Zoho WorkDrive folder)."""
+    roots = sorted((HOME / "Library" / "CloudStorage").glob("*WorkDrive*")) + sorted(HOME.glob("Zoho WorkDrive*"))
+    return [r for r in roots if r.is_dir()]
+
+
+def has_marker(p) -> bool:
+    return (Path(p) / MARKER / MARKER_FILE).is_file()
+
+
+README = """This folder belongs to Green Effect Studio. Please keep it.
+
+- It tells the app that this is where your episodes live. You can rename the folder
+  around it, or move it anywhere in WorkDrive: the app finds it again by this folder.
+- config.json is a copy of your settings (your sound, your brand), saved after every
+  episode. On a new Mac: sign in to WorkDrive, then install the app. It finds this
+  folder, puts your settings back and lists your past episodes.
+"""
+
+
+def ensure_marker(folder: Path) -> None:
+    m = Path(folder) / MARKER
+    m.mkdir(parents=True, exist_ok=True)
+    if not (m / MARKER_FILE).is_file():
+        write_json(m / MARKER_FILE, {"app": "green-effect-studio", "made": time.time()})
+    if not (m / "Read me.txt").exists():
+        (m / "Read me.txt").write_text(README)
+
+
+def find_parent(cfg: dict) -> Path | None:
+    """The folder the studio folder is made in, found by name (the 1.4 Amanda folder by default)."""
+    lib, d = cfg.get("library") or {}, cfg.get("deliver") or {}
+    if d.get("workdrive_folder"):
+        p = Path(d["workdrive_folder"]).expanduser()
+        return p if p.is_dir() else None
+    target = lib.get("workdrive_parent") or d.get("folder_name") or "Videos To Be Posted - Shared With Amanda"
+    for r in wd_roots():
+        for dirpath, dirnames, _ in os.walk(r):
+            if Path(dirpath).name == target:
+                return Path(dirpath)
+            if len(Path(dirpath).relative_to(r).parts) >= 4:
+                dirnames[:] = []
+            else:
+                dirnames[:] = sorted(x for x in dirnames if not x.startswith("."))
+    return None
+
+
+def search_marker(parent: Path | None, budget: float = 20.0, depth: int = 6) -> Path | None:
+    """The studio folder, by its marker: first in the folder it was made in, then anywhere in WorkDrive
+    (a few levels deep, for at most `budget` seconds)."""
+    if parent and parent.is_dir():
+        if has_marker(parent):
+            return parent
+        try:
+            for c in sorted(parent.iterdir()):
+                if c.is_dir() and has_marker(c):
+                    return c
+        except OSError:
+            pass
+    t_end = time.time() + budget
+    for r in wd_roots():
+        level = [r]
+        for _ in range(depth):
+            nxt = []
+            for d in level:
+                if time.time() > t_end:
+                    return None
+                try:
+                    kids = sorted(c for c in d.iterdir() if c.is_dir() and not c.name.startswith(".")
+                                  and c.name != MARKER)
+                except OSError:
+                    continue
+                for c in kids:
+                    if has_marker(c):
+                        return c
+                nxt += kids
+            level = nxt
+            if not level:
+                break
+    return None
+
+
+def studio_home(cfg: dict | None = None, create: bool = False, search: bool | None = None) -> Path | None:
+    """The WorkDrive folder that holds the episodes, or None (WorkDrive isn't on this Mac, or it's switched
+    off in the settings). Found by its marker, so renaming or moving it, or the folder around it, changes nothing.
+    search=None: look again only if the last look was over 10 minutes ago (the Episodes page polls)."""
+    cfg = cfg or config()
+    lib = cfg.get("library") or {}
+    if lib.get("workdrive", True) is False:
+        return None
+    c = read_json(WD_CACHE)
+    cached = c.get("root")
+    if cached and has_marker(cached):
+        return Path(cached)
+    if search is None:
+        search = time.time() - float(c.get("checked") or 0) > 600
+    if not search and not create:
+        return None
+    parent = find_parent(cfg)
+    found = search_marker(parent)
+    if not found and create and parent:
+        found = parent / (lib.get("workdrive_name") or "Green Effect - Green Effect Studio")
+        try:
+            found.mkdir(exist_ok=True)
+            ensure_marker(found)
+        except OSError:
+            found = None
+    try:
+        write_json(WD_CACHE, {"root": str(found or ""), "checked": time.time()})
+    except OSError:
+        pass
+    return found
+
+
+def set_studio_home(folder: Path) -> Path:
+    """'Change…' on the Episodes page: new episodes go in this folder from now on."""
+    folder = Path(folder)
+    ensure_marker(folder)
+    write_json(WD_CACHE, {"root": str(folder), "checked": time.time(), "picked": True})
+    return folder
+
+
+def home_root(cfg: dict | None = None, create: bool = False, search: bool | None = None) -> tuple[Path, bool]:
+    """(where new episodes go, True if that's the WorkDrive studio folder)."""
+    wd = studio_home(cfg, create=create, search=search)
+    return (wd, True) if wd else (root(cfg), False)
+
+
+def where(folder, wd: Path | None, m: dict | None = None) -> str:
+    """workdrive / pending (made while WorkDrive wasn't there) / mac (from before 1.11)."""
+    folder = Path(folder)
+    if (wd and wd in folder.parents) or in_cloud(folder):
+        return "workdrive"
+    return "pending" if (meta(folder) if m is None else m).get("pending") else "mac"
+
+
+# ───────────────────────── settings backup (a new laptop gets them back) ─────────────────────────
+
+def backup_settings(cfg: dict | None = None, log=print) -> None:
+    wd = studio_home(cfg, search=False)
+    user = APP / "config.json"
+    if not wd or not user.is_file():
+        return
+    dest = wd / MARKER / "config.json"
+    try:
+        if not dest.exists() or not filecmp.cmp(user, dest, shallow=False):
+            ensure_marker(wd)
+            shutil.copy2(user, dest)
+    except OSError as e:
+        log(f"Couldn't back up your settings to WorkDrive ({e}).")
+
+
+def restore_settings(log=print) -> bool:
+    """On a new Mac (config.json missing, or still exactly the defaults), put back the settings saved in
+    WorkDrive. Never overwrites settings that were changed on this Mac."""
+    user, default = APP / "config.json", APP / "config.default.json"
+    try:
+        fresh = not user.exists() or filecmp.cmp(user, default, shallow=False)
+    except OSError:
+        return False
+    if not fresh:
+        return False
+    wd = studio_home(config(), search=True)
+    saved = wd / MARKER / "config.json" if wd else None
+    if not saved or not saved.is_file():
+        return False
+    try:
+        json.loads(saved.read_text())
+        if user.exists() and filecmp.cmp(user, saved, shallow=False):
+            return False
+        shutil.copy2(saved, user)
+    except (OSError, ValueError):
+        return False
+    log(f"Put back your settings from WorkDrive ({saved}).")
+    return True
 
 
 # ───────────────────────── registry + episode info ─────────────────────────
@@ -203,19 +452,43 @@ def relocate(old: str, new: str) -> None:
         save_registry(eps)
 
 
+def meta_path(folder) -> Path:
+    return Path(folder) / DATA / META_FILE
+
+
 def meta(folder) -> dict:
-    return read_json(Path(folder) / META)
+    return read_json(meta_path(folder)) or read_json(Path(folder) / META)
+
+
+def is_home(folder) -> bool:
+    """An episode folder (it has episode info), as opposed to a plain --out folder."""
+    return meta_path(folder).is_file() or (Path(folder) / META).is_file()
 
 
 def write_meta(folder, **kw) -> dict:
     d = meta(folder)
     d.update({k: v for k, v in kw.items() if v is not None})
+    if d.get("video"):
+        d["video_name"] = os.path.basename(d["video"])
     try:
-        write_json(Path(folder) / META, d)
+        write_json(meta_path(folder), d)
+        (Path(folder) / META).unlink(missing_ok=True)       # 1.9's hidden file: Studio data has it now
     except OSError:
         pass
-    register(folder, name=d.get("name"), recorded=d.get("recorded"), video=d.get("video"))
+    register(folder, name=d.get("name"), recorded=d.get("recorded"), video=d.get("video"), uid=d.get("uid"))
     return d
+
+
+def video_of(folder, m: dict | None = None) -> Path | None:
+    """The recording. A path saved on another Mac doesn't fit this one, so also look inside the folder."""
+    m = meta(folder) if m is None else m
+    v = m.get("video")
+    if v and os.path.exists(v):
+        return Path(v)
+    name = m.get("video_name") or (os.path.basename(v) if v else "")
+    if name and (Path(folder) / name).is_file():
+        return Path(folder) / name
+    return None
 
 
 def unique_folder(lib: Path, name: str, video: Path | None = None) -> Path:
@@ -229,37 +502,267 @@ def unique_folder(lib: Path, name: str, video: Path | None = None) -> Path:
     return lib / f"{base} ({int(time.time())})"
 
 
+# ───────────────────────── the scratch folder on the Mac ─────────────────────────
+
+def stage_path(folder, m: dict | None = None) -> Path | None:
+    uid = (meta(folder) if m is None else m).get("uid")
+    return STAGE_ROOT / uid if uid else None
+
+
+def stage_of(folder) -> Path:
+    """The episode's scratch folder on the Mac: audio caches, Sound test, Sound lab, files being made."""
+    p = stage_path(folder)
+    if p is None:
+        uid = hashlib.sha1(os.urandom(16)).hexdigest()[:12]
+        write_meta(folder, uid=uid)
+        p = STAGE_ROOT / uid
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def in_stage(p) -> bool:
+    p = Path(p)
+    return p == STAGE_ROOT or STAGE_ROOT in p.parents
+
+
+def scratch_for(folder) -> Path:
+    """Where temporary files for an episode folder go: its scratch folder on the Mac, never WorkDrive."""
+    if in_stage(folder) or not is_home(folder):
+        return Path(folder)
+    return stage_of(folder)
+
+
+def data_dir(folder) -> Path:
+    return Path(folder) / DATA
+
+
+def data_file(folder, name: str) -> Path | None:
+    """transcript.json, plan.json …: from Studio data, an older .work, or the scratch folder."""
+    folder = Path(folder)
+    st = stage_path(folder) if not in_stage(folder) else None
+    for p in (folder / DATA / name, folder / ".work" / name, *([st / ".work" / name] if st else [])):
+        if p.is_file():
+            return p
+    return None
+
+
+def save_data(work: Path, home: Path) -> None:
+    """Keep the small saved steps with the episode (in WorkDrive), so a remake on any Mac is quick."""
+    d = Path(home) / DATA
+    for name in DATA_FILES:
+        src = Path(work) / name
+        if not src.is_file():
+            continue
+        try:
+            if not (d / name).exists() or not filecmp.cmp(src, d / name, shallow=False):
+                d.mkdir(parents=True, exist_ok=True)
+                tmp = d / (name + ".part")
+                shutil.copy2(src, tmp)
+                os.replace(tmp, d / name)
+        except OSError:
+            pass
+
+
+def hydrate(home: Path, stage: Path) -> None:
+    """A new Mac, or a scratch folder that was cleaned: the saved steps come back from Studio data."""
+    work = Path(stage) / ".work"
+    work.mkdir(parents=True, exist_ok=True)
+    for name in DATA_FILES:
+        src = Path(home) / DATA / name
+        if src.is_file() and not (work / name).exists():
+            try:
+                shutil.copy2(src, work / name)
+            except OSError:
+                pass
+
+
+def settle(home: Path, log=print) -> Path:
+    """Get an episode folder ready for 1.11 and return its scratch folder. An older run's .work, Sound test and
+    Sound lab move out to the scratch folder (in WorkDrive they'd only take space and upload time), the small
+    saved steps go to Studio data, and the scratch folder gets back what a remake needs."""
+    home = Path(home)
+    stage = stage_of(home)
+    try:
+        if (home / ".work").is_dir():
+            save_data(home / ".work", home)
+            if not (stage / ".work").exists():
+                move(home / ".work", stage / ".work")
+            else:
+                shutil.rmtree(home / ".work", ignore_errors=True)
+        for name in KEEP_LOCAL:
+            if (home / name).is_dir() and not (stage / name).exists():
+                move(home / name, stage / name)
+    except OSError as e:
+        log(f"Couldn't tidy {home.name} ({e}).")
+    hydrate(home, stage)
+    return stage
+
+
+def publish(stage: Path, home: Path, log=print, shorts: bool = True) -> list[str]:
+    """Move what this run made from the scratch folder into the episode folder (WorkDrive) in one go.
+    New shorts replace the old ones, and their trims (studio.py has already put saved trims back on them).
+    shorts=False (a run that didn't make shorts): the shorts in the episode folder stay as they are."""
+    stage, home = Path(stage), Path(home)
+    home.mkdir(parents=True, exist_ok=True)
+    moved = []
+    if shorts and (stage / "Shorts").is_dir():
+        for p in (home / "Shorts", home / DATA / "Trim", home / DATA / "Before trimming"):
+            remove(p)
+    for item in sorted(stage.iterdir()):
+        if item.name.startswith(".") or item.name in KEEP_LOCAL or item.name == DATA:
+            continue
+        if item.name == "Shorts" and not shorts:
+            continue
+        remove(home / item.name)
+        move(item, home / item.name)
+        moved.append(item.name)
+    sdata = stage / DATA
+    if sdata.is_dir() and shorts:
+        (home / DATA).mkdir(parents=True, exist_ok=True)
+        for item in sorted(sdata.iterdir()):
+            remove(home / DATA / item.name)
+            move(item, home / DATA / item.name)
+        shutil.rmtree(sdata, ignore_errors=True)
+    save_data(stage / ".work", home)
+    return moved
+
+
+def clean_stages(keep: set[str] | None = None) -> None:
+    """Scratch folders not touched for a month go (everything in them can be made again)."""
+    if not STAGE_ROOT.is_dir():
+        return
+    cutoff = time.time() - STAGE_DAYS * 86400
+    for d in STAGE_ROOT.iterdir():
+        if not d.is_dir() or (keep and d.name in keep):
+            continue
+        try:
+            newest = d.stat().st_mtime
+            for x in d.iterdir():
+                newest = max(newest, x.lstat().st_mtime)
+                if x.is_dir() and not x.is_symlink():
+                    for y in x.iterdir():
+                        newest = max(newest, y.lstat().st_mtime)
+        except OSError:
+            continue
+        if newest < cutoff:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 # ───────────────────────── a new recording ─────────────────────────
 
 def adopt(src: Path, cfg: dict, log=print) -> tuple[Path, Path]:
-    """Give a dropped recording its episode folder in the library, moving the recording in.
-    Returns (recording, episode folder). Never raises: on any problem it keeps the 1.8 layout."""
+    """Give a dropped recording its episode folder (in WorkDrive; on this Mac for now if WorkDrive isn't
+    there), moving the recording in. Returns (recording, episode folder). Never raises: on any problem it
+    keeps the 1.8 layout."""
     stem = src.stem
     legacy = src.parent / f"{stem} - Studio"
-    lib = root(cfg)
+    lib, in_wd = home_root(cfg, create=True, search=True)
     try:
         lib.mkdir(parents=True, exist_ok=True)
         lib = lib.resolve()
-        if src.parent.parent == lib or meta(src.parent).get("video") == str(src):
-            return src, src.parent                            # already in its episode folder (a remake)
+        here = src.parent
+        home = None
+        if is_home(here) and (meta(here).get("video") == str(src) or meta(here).get("video_name") == src.name):
+            home = here                                       # already in its episode folder (a remake)
+        elif here.parent == lib and src.suffix.lower() in VIDEO_EXT:
+            home = here
+        else:                                                 # a recording the episode links to, dropped again
+            home = next((Path(e["folder"]) for e in registry()
+                         if e.get("video") == str(src) and Path(e["folder"]).is_dir()), None)
+        if home is not None:
+            if in_wd and where(home, lib) != "workdrive":
+                new = move_home(home, lib, log)
+                if new:
+                    home = new
+                    src = video_of(home) or src
+            return src, home
         with Lock():
             dest = unique_folder(lib, stem, src)
             if not dest.exists() and legacy.is_dir() and movable(legacy, lib):
-                os.rename(legacy, dest)                       # an older run's folder: keeps its saved steps
-                log(f"Moved {legacy.name} into the library as {dest.name}.")
+                move(legacy, dest)                             # an older run's folder: keeps its saved steps
+                log(f"Moved {legacy.name} into {dest.parent.name} as {dest.name}.")
             dest.mkdir(parents=True, exist_ok=True)
             if (cfg.get("library") or {}).get("move_recording", True):
                 if movable(src, lib) and not (dest / src.name).exists():
-                    os.rename(src, dest / src.name)
-                    src = dest / src.name
-                    log(f"Moved the recording into its episode folder:\n    {dest}")
+                    try:
+                        os.rename(src, dest / src.name)
+                        src = dest / src.name
+                        log(f"Moved the recording into its episode folder:\n    {dest}")
+                    except OSError as e:
+                        log(f"The recording stays where it is ({e}). The episode folder links to it.")
                 elif src.parent != dest:
-                    log("The recording stays where it is (another drive or a synced folder). "
+                    log("The recording stays where it is (another drive or another synced folder). "
                         "The episode folder links to it.")
+        write_meta(dest, video=str(src), pending=not in_wd)
+        if not in_wd:
+            log("The WorkDrive folder for episodes wasn't found on this Mac (is WorkDrive TrueSync running?), so "
+                f"this episode is saved on the Mac for now:\n    {dest}\n  It moves to WorkDrive by itself once "
+                "WorkDrive is found. Or pick the folder in the Episodes tab (Pick the WorkDrive folder…).")
         return src, dest
     except OSError as e:
         log(f"Couldn't set up the episode folder in {lib} ({e}). Using the folder next to the video.")
         return src, legacy
+
+
+def _repoint(paths: dict[str, str]) -> None:
+    """Point old runs (Try again, Sound lab, Open folder) at the new places."""
+    if not paths or not STATUS_DIR.is_dir():
+        return
+    for sp in STATUS_DIR.glob("*.json"):
+        d, changed = read_json(sp), False
+        for k in ("video", "out", "soundtest", "log"):
+            val = d.get(k)
+            if not isinstance(val, str):
+                continue
+            for old, new in paths.items():
+                if val == old or val.startswith(old + "/"):
+                    d[k], changed = new + val[len(old):], True
+                    break
+        if changed:
+            write_json(sp, d)
+
+
+def move_home(folder: Path, wd: Path, log=print) -> Path | None:
+    """Move an episode folder that's on the Mac into WorkDrive (its scratch files stay on the Mac)."""
+    folder = Path(folder)
+    try:
+        settle(folder, log)
+        m = meta(folder)
+        rec = video_of(folder, m)
+        with Lock():
+            dest = unique_folder(wd, m.get("name") or folder.name)
+            if dest.exists():
+                dest = wd / f"{safe_name(m.get('name') or folder.name)} ({int(time.time())})"
+            move(folder, dest)
+            save_registry([e for e in registry() if e["folder"] not in (str(folder), str(dest))])
+    except OSError as e:
+        log(f"Couldn't move {folder.name} to WorkDrive yet ({e}). It stays on the Mac for now.")
+        return None
+    video = str(dest / rec.name) if rec and folder in rec.parents else m.get("video")
+    write_meta(dest, pending=False, video=video, moved_to_workdrive=time.time())
+    _repoint({str(folder): str(dest)})
+    log(f"Moved {dest.name} into WorkDrive:\n    {dest}")
+    return dest
+
+
+def sync_pending(cfg: dict | None = None, log=print, busy: set[str] | None = None) -> list[str]:
+    """Episodes made while WorkDrive wasn't there go there now. Older (1.9) episodes on the Mac stay put."""
+    cfg = cfg or config()
+    wd = studio_home(cfg)
+    if not wd:
+        return []
+    cands = {e["folder"] for e in registry()}
+    lib = root(cfg)
+    if lib.is_dir():
+        cands |= {str(p) for p in lib.iterdir() if p.is_dir()}
+    done = []
+    for f in sorted(cands):
+        if os.path.isdir(f) and meta(f).get("pending") and where(f, wd) == "pending" \
+                and os.path.realpath(f) not in (busy or set()):
+            new = move_home(Path(f), wd, log)
+            if new:
+                done.append(str(new))
+    return done
 
 
 # ───────────────────────── one-time move of 1.8 episodes ─────────────────────────
@@ -295,7 +798,8 @@ def _find_video(studio_dir: Path) -> Path | None:
 
 
 def migrate(cfg: dict | None = None, log=print, force: bool = False) -> dict:
-    """Once: move each 1.8 '<name> - Studio' folder and its recording into the library. Safe to re-run."""
+    """Once: move each 1.8 '<name> - Studio' folder and its recording into the folder on the Mac. Safe to
+    re-run. (Since 1.11 they show as older episodes on this Mac, with a button to delete them.)"""
     if MIGRATED.exists() and not force:
         return {}
     cfg = cfg or config()
@@ -331,14 +835,15 @@ def migrate(cfg: dict | None = None, log=print, force: bool = False) -> dict:
             video = Path(v) if v else _find_video(sdir)
             name = sdir.name[: -len(" - Studio")]
             try:
-                if movable(sdir, lib):
+                if movable(sdir, lib) and not in_cloud(sdir):
                     dest = unique_folder(lib, name)
                     os.rename(sdir, dest)
                     paths[s] = str(dest)
                 else:
                     dest = sdir
                     report["left"].append(s)
-                if video and video.is_file() and movable(video, lib) and not (dest / video.name).exists():
+                if video and video.is_file() and movable(video, lib) and not in_cloud(video) \
+                        and not (dest / video.name).exists():
                     os.rename(video, dest / video.name)
                     paths[str(video)] = str(dest / video.name)
                     video = dest / video.name
@@ -360,19 +865,7 @@ def migrate(cfg: dict | None = None, log=print, force: bool = False) -> dict:
             except OSError as e:
                 report["errors"].append([s, str(e)])
                 log(f"Library: couldn't move {sdir} ({e}). It stays where it is.")
-        # point old runs (Try again, Sound lab) at the new places
-        for sp in statuses:
-            d, changed = read_json(sp), False
-            for k in ("video", "out", "soundtest", "log"):
-                val = d.get(k)
-                if not isinstance(val, str):
-                    continue
-                for old, new in paths.items():
-                    if val == old or val.startswith(old + "/"):
-                        d[k], changed = new + val[len(old):], True
-                        break
-            if changed:
-                write_json(sp, d)
+        _repoint(paths)
         report["finished"] = time.time()
         write_json(MIGRATED, report)
     return report
@@ -395,11 +888,13 @@ PARTS = [  # key, label, how to find it
 
 
 def part_paths(folder: Path, m: dict) -> dict[str, list[Path]]:
-    """The files on disk behind each part of one episode folder."""
+    """The files on disk behind each part of one episode: in its folder and its scratch folder on the Mac."""
+    folder = Path(folder)
     f: dict[str, list[Path]] = {}
-    v = m.get("video")
-    if v and os.path.exists(v):
-        f["rec"] = [Path(v)]
+    v = video_of(folder, m)
+    if v:
+        f["rec"] = [v]
+    st = stage_path(folder, m)
     try:
         names = sorted(os.listdir(folder))
     except OSError:
@@ -424,65 +919,99 @@ def part_paths(folder: Path, m: dict) -> dict[str, list[Path]]:
         elif n == "Sound lab" and p.is_dir():
             k = "lab"
         elif "rec" not in f and p.suffix.lower() in VIDEO_EXT and p.is_file() and " - " not in p.stem:
-            k = "rec"                                   # recording without a known path in .episode.json
+            k = "rec"                                   # recording without a known path in the episode info
         if k:
             f.setdefault(k, []).append(p)
-    big = big_work_files(folder)
+    if "shorts" in f:                                   # the shorts' trims and uncut versions go with them
+        for b in (folder / DATA / "Before trimming", folder / DATA / "Trim"):
+            if b.is_dir():
+                f["shorts"].append(b)
+    if st and st.is_dir():
+        for n, k in (("Sound test", "test"), ("Sound tests", "test"), ("Sound lab", "lab")):
+            if (st / n).is_dir():
+                f.setdefault(k, []).append(st / n)
+    big = big_work_files(folder) + (big_work_files(st) if st else [])
     if big:
         f["work"] = big
     return f
 
 
-def describe(entry: dict, runs: dict[str, str]) -> dict:
+def describe(entry: dict, runs: dict[str, str], wd: Path | None = None) -> dict:
     folder = Path(entry["folder"])
     e = {"id": ep_id(folder), "folder": str(folder), "label": label(folder), "name": entry.get("name") or folder.name,
-         "date": entry.get("recorded"), "kept": False}
+         "date": entry.get("recorded"), "kept": False, "where": ""}
     if not folder.is_dir():
         e.update(missing=True, parts={}, size=0)
         return e
     m = meta(folder)
     paths = part_paths(folder, m)
     parts = {k: {"size": sum(size_of(p) for p in ps), "outside": k == "rec" and folder not in ps[0].parents,
-                 "cloud": k == "rec" and in_cloud(ps[0])}
+                 "cloud": k == "rec" and in_cloud(ps[0]) and folder not in ps[0].parents}
              for k, ps in paths.items()}
     shorts = sorted(folder.glob("Shorts/[0-9][0-9] - *.mp4"))
-    sound = read_json(folder / ".work" / "sound.json")
+    sf = data_file(folder, "sound.json")
+    sound = read_json(sf) if sf else {}
     done_episode = "cap" in paths or "raw" in paths
     e.update(
         name=m.get("name") or e["name"],
         date=m.get("recorded") or e["date"] or recorded(paths["rec"][0] if "rec" in paths else folder),
         duration=m.get("duration"), preview=m.get("preview"), kept=bool(m.get("kept")),
         kind="episode" if done_episode and not m.get("preview") else "test",
-        ai=bool(sound.get("ai")), shorts=len(shorts), workdrive=m.get("workdrive") or "",
-        parts=parts, size=sum(p["size"] for p in parts.values()) + size_of(folder / META),
+        ai=bool(sound.get("ai")), shorts=len(shorts), workdrive="", where=where(folder, wd, m),
+        parts=parts, size=sum(p["size"] for p in parts.values()) + size_of(folder / DATA) + size_of(folder / META),
         run=runs.get(str(folder), ""), finished=m.get("finished"),
     )
-    if e["workdrive"] and not os.path.isdir(e["workdrive"]):
-        e["workdrive"] = ""
     return e
 
 
-def scan(cfg: dict | None = None) -> dict:
+def scan(cfg: dict | None = None, wd: Path | None = None, search: bool | None = None) -> dict:
     cfg = cfg or config()
     lib = root(cfg)
-    entries = {e["folder"]: e for e in registry()}
-    if lib.is_dir():
-        for p in sorted(lib.iterdir()):
-            if p.is_dir() and not p.name.startswith(".") and str(p) not in entries \
-                    and ((p / META).exists() or (p / ".work").is_dir()):
+    if wd is None:
+        wd = studio_home(cfg, search=search)
+    reg = registry()
+    entries = {e["folder"]: e for e in reg}
+    for base in [x for x in (wd, lib) if x and x.is_dir()]:
+        for p in sorted(base.iterdir()):
+            if p.is_dir() and not p.name.startswith(".") and p.name != MARKER and str(p) not in entries \
+                    and (is_home(p) or (p / ".work").is_dir()):
                 entries[str(p)] = {"folder": str(p)}
+    # A folder renamed or moved in WorkDrive (or the folder around it): the same episode, found at its new
+    # place by its uid. Its old entry goes, so it isn't listed twice as "Folder not found".
+    here = set()
+    for f in entries:
+        if os.path.isdir(f):
+            m = meta(f)
+            here |= {m.get("uid"), (m.get("name"), m.get("video_name"))}
+    stale = [e["folder"] for e in reg if not os.path.isdir(e["folder"]) and (
+        e.get("uid") in here or (e.get("name"), os.path.basename(e.get("video") or "") or None) in here)]
+    if stale:
+        for f in stale:
+            entries.pop(f, None)
+        try:
+            with Lock():
+                save_registry([e for e in registry() if e["folder"] not in stale])
+        except OSError:
+            pass
     runs: dict[str, str] = {}
     if STATUS_DIR.is_dir():
         for sp in sorted(STATUS_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime):
             d = read_json(sp)
             if d.get("out") and d.get("video") and os.path.exists(d["video"]):
                 runs[d["out"]] = sp.stem                  # newest run wins: the Sound lab works on it
-    eps = [describe(e, runs) for e in entries.values()]
+    eps = [describe(e, runs, wd) for e in entries.values()]
     eps.sort(key=lambda e: -(e.get("date") or 0))
-    return {"episodes": eps, "folder": str(lib), "folder_label": label(lib)}
+    home = wd or lib
+    return {"episodes": eps, "folder": str(home), "folder_label": label(home), "workdrive": bool(wd)}
 
 
 def label(p: Path) -> str:
+    p = Path(p)
+    c = cloud_root(p)
+    if c is not None:
+        name = "WorkDrive" if "WorkDrive" in c.name else ("iCloud Drive" if c.parent.name == "Mobile Documents"
+                                                          else c.name)
+        return " › ".join([name, *p.relative_to(c).parts])
     try:
         rel = p.relative_to(HOME)
     except ValueError:
@@ -530,12 +1059,16 @@ def to_trash(paths: list[str]) -> list[str]:
 
 
 def targets(e: dict, keys: list[str]) -> list[Path]:
-    """The paths behind the chosen parts of one episode. 'all' = the whole folder plus the recording."""
+    """The paths behind the chosen parts of one episode. 'all' = the whole folder, its scratch folder on the
+    Mac, and the recording."""
     folder = Path(e["folder"])
     m = meta(folder)
     paths = part_paths(folder, m)
     if "all" in keys:
         out = [folder]
+        st = stage_path(folder, m)
+        if st and st.is_dir():
+            out.append(st)
         rec = paths.get("rec", [None])[0]
         # a recording outside the folder goes too, unless it sits in a synced/shared folder (WorkDrive, iCloud)
         # and wasn't ticked on its own

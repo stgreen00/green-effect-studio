@@ -49,6 +49,9 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 .meta { font-size: 13px; color: var(--ink3); display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
 .badge { font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 99px; border: 1px solid currentColor; line-height: 1.4; }
 .b-ai { color: var(--lime); } .b-test { color: #8cc4ff; } .b-miss { color: var(--bad); } .b-keep { color: var(--yellow); } .b-now { color: var(--green); }
+.b-mac { color: #ffb27a; } .b-wait { color: #8cc4ff; }
+.banner { display: flex; gap: 12px 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; border-color: #6b4a23; }
+.banner p { margin: 4px 0 0; }
 .links { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 14px 12px 104px; }
 .links button, .links a.lb { min-height: 38px; padding: 0 12px; font-size: 13px; }
 a.lb { font: 700 13px/1 "Montserrat", sans-serif; border-radius: 99px; border: 1px solid var(--line); background: var(--panel2); color: var(--ink); text-decoration: none; display: inline-flex; align-items: center; }
@@ -158,6 +161,8 @@ async function load() {
     const ids = new Set(EP.map(e => e.id));
     [...state.picked].forEach(id => ids.has(id) || state.picked.delete(id));
     render();
+    if (DATA.moved && DATA.moved.length)
+      toast(`Moved to WorkDrive: ${DATA.moved.join(", ")}.`);
     if (DATA.trash_errors && DATA.trash_errors.length)
       toast(`Your Mac didn't let the app move ${DATA.trash_errors.join(", ")} to the Trash. It's still there.`, null, true);
   } catch (e) {
@@ -193,16 +198,19 @@ function render() {
   <section class="card top">
     <div>
       <h2>Your episodes</h2>
-      <p class="sub">Every recording you've dropped on the app, by year and month. One folder per episode, with the recording inside.</p>
+      <p class="sub">Every recording you've dropped on the app, by year and month. One folder per episode, with the recording, the episode, the MP3, the show notes and the shorts inside.</p>
       <div class="stats">
         <div class="stat"><b>${EP.filter(e => e.kind === "episode").length}</b><span>episodes</span></div>
         <div class="stat"><b>${EP.filter(e => e.kind === "test").length}</b><span>tests and previews</span></div>
-        <div class="stat"><b>${gb(sum(EP))}</b><span>on your Mac</span></div>
+        <div class="stat"><b>${gb(sum(EP))}</b><span>in total</span></div>
       </div>
-      <div class="where">New episodes go to <code>${esc(DATA.folder_label)}</code><button class="toggle" data-act="where">Change…</button></div>
+      ${DATA.workdrive
+        ? `<div class="where">Saved in WorkDrive: <code>${esc(DATA.folder_label)}</code><button class="toggle" data-act="where">Change…</button></div>`
+        : `<div class="where"><span>The WorkDrive folder for your episodes wasn't found on this Mac, so new episodes are saved in <code>${esc(DATA.folder_label)}</code> for now. They move to WorkDrive by themselves once it's found (is WorkDrive TrueSync running?).</span><button class="toggle" data-act="where">Pick the WorkDrive folder…</button></div>`}
     </div>
     <div class="row"><button class="pri" data-act="clean">Clean up…${clean ? " (" + gb(clean) + ")" : ""}</button></div>
   </section>
+  ${oldBanner()}
   ${EP.length ? `<div class="bulk${P.length ? " on" : ""}" role="toolbar" aria-label="Selected episodes">
     <label class="all">${box("pick-all", boxState(EP), "Select all")}<span>${P.length ? `<b>${P.length}</b> selected · ${gb(sum(P))}` : "Select"}</span></label>
     ${P.length ? `<button data-act="b-keep">Keep</button><button data-act="b-unkeep">Don't keep</button>
@@ -224,11 +232,22 @@ function render() {
     </section>`; }).join("") || '<div class="card empty"><b>Nothing here yet.</b><p>Drop a recording on the app and it shows up here.</p></div>'}`;
   document.querySelectorAll('.pick[data-mixed="true"]').forEach(el => el.indeterminate = true);
 }
+const OLD = () => EP.filter(e => e.where === "mac" && !e.missing && !e.making);
+function oldBanner() {
+  const old = OLD(), wait = EP.filter(e => e.where === "pending" && !e.missing);
+  return (old.length ? `<section class="card banner"><div><b>${old.length} older episode${old.length === 1 ? " is" : "s are"} only on this Mac</b> (${gb(sum(old))})
+      <p class="sub">From before episodes were saved in WorkDrive. To make one again, use Remake: it moves to WorkDrive first.</p></div>
+      <button class="warn" data-act="old-del">Delete ${old.length === 1 ? "it" : "them"}…</button></section>` : "") +
+    (wait.length ? `<section class="card banner"><div><b>${wait.length} episode${wait.length === 1 ? " is" : "s are"} waiting for WorkDrive</b>
+      <p class="sub">Saved on this Mac because the WorkDrive folder wasn't found. ${wait.length === 1 ? "It moves" : "They move"} to WorkDrive by ${wait.length === 1 ? "itself" : "themselves"} once it's found.</p></div></section>` : "");
+}
 function epRow(e) {
   const open = state.open[e.id], has = k => !!(e.parts || {})[k];
   const badges = [e.making ? '<span class="badge b-now">Being made now</span>' : "",
     e.kept ? '<span class="badge b-keep">Kept</span>' : "", e.kind === "test" ? `<span class="badge b-test">${e.preview ? "Preview" : "Test"}</span>` : "",
-    e.ai ? '<span class="badge b-ai">AI sound</span>' : "", e.missing ? '<span class="badge b-miss">Folder not found</span>' : ""].join("");
+    e.ai ? '<span class="badge b-ai">AI sound</span>' : "", e.missing ? '<span class="badge b-miss">Folder not found</span>' : "",
+    !e.missing && e.where === "mac" ? '<span class="badge b-mac">On this Mac</span>' : "",
+    !e.missing && e.where === "pending" ? '<span class="badge b-wait">Waiting for WorkDrive</span>' : ""].join("");
   const L = (k, label) => has(k) ? `<button data-act="open" data-id="${e.id}" data-k="${k}">${label}</button>` : "";
   const links = e.missing
     ? `<button data-act="locate" data-id="${e.id}">Locate…</button><button data-act="forget" data-id="${e.id}">Remove from list</button>`
@@ -327,6 +346,11 @@ document.addEventListener("click", async ev => {
     else if (act === "locate") { const d = await post("/api/library/locate", { id: e.id }); if (d.ok) { await load(); toast(`Found ${e.name}.`); } }
     else if (act === "forget") { await post("/api/library/forget", { id: e.id }); state.picked.delete(e.id); await load(); toast(`Removed ${e.name} from the list. Nothing was deleted.`); }
     else if (act === "where") { const d = await post("/api/library/where", {}); if (d.ok) { await load(); toast("New episodes will go there. The ones you have stay where they are."); } }
+    else if (act === "old-del") { const old = OLD();
+      dialog(`Delete ${old.length} older episode${old.length === 1 ? "" : "s"} on this Mac`,
+        "These are from before episodes were saved in WorkDrive. Each whole folder goes, with its recording. Untick any you want to keep.",
+        old.map(x => ({ e: x, k: "all", label: "The whole episode folder", bytes: x.size - (x.parts.rec && x.parts.rec.cloud ? x.parts.rec.size : 0), on: true,
+          note: (!x.parts.rec ? "" : x.parts.rec.cloud ? "Its recording stays in the synced folder. " : "Including the recording. ") + (x.kept ? "You starred this one: untick it to keep it." : "") })), false, old); }
     else if (act === "b-none") { state.picked.clear(); render(); }
     else if (act === "b-keep" || act === "b-unkeep") { const was = P.filter(x => !x.missing);
       await post("/api/library/keep", { ids: was.map(x => x.id), kept: act === "b-keep" }); await load();
@@ -336,7 +360,7 @@ document.addEventListener("click", async ev => {
     else if (act === "b-remake") {
       const ok = P.filter(x => !x.missing && x.parts.rec);
       if (!ok.length) return toast("The recordings for these aren't there any more.", null, true);
-      if (!confirm(`Remake ${ok.length === 1 ? ok[0].name : ok.length + " episodes"} with your current sound?\n\nEverything is made again, one after the other. The transcript and shorts picks are reused, and shorts you trimmed keep their cuts. The new shorts are copied to WorkDrive again.`)) return;
+      if (!confirm(`Remake ${ok.length === 1 ? ok[0].name : ok.length + " episodes"} with your current sound?\n\nEverything is made again, one after the other. The transcript and shorts picks are reused, and shorts you trimmed keep their cuts. The new files replace the old ones in the episode folder (in WorkDrive).`)) return;
       await post("/api/library/remake", { ids: ok.map(x => x.id) });
       state.picked.clear(); render();
       toast(`Started. The Progress tab shows each one.`);

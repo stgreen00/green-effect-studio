@@ -5,10 +5,12 @@
     trim.py save EPISODE_FOLDER JSON        {"file": "01 - Title.mp4", "cut": [word numbers], "a": first, "b": last}
 
 How it works
-- Each short has Shorts/.trim/<name>.json: its words on the short's own timeline (written when the short is
-  made; rebuilt from .work/transcript.json + plan.json for shorts made before 1.10).
-- The first save moves the short to Shorts/.originals/<name>.mp4. Every save cuts from that original with
-  the full set of cuts, so Put back and Undo all cuts always work. Saving with no cuts puts the original back.
+- Each short has Studio data/Trim/<name>.json: its words on the short's own timeline (written when the short
+  is made; rebuilt from the transcript + plan for shorts made before 1.10). Before 1.11: Shorts/.trim.
+- The first save moves the short to Studio data/Before trimming/<name>.mp4 (before 1.11: Shorts/.originals).
+  Every save cuts from that original with the full set of cuts, so Put back and Undo all cuts always work.
+  Saving with no cuts puts the original back. Both are visible folders, so WorkDrive keeps them (a new laptop
+  can still trim). Files being made go to the episode's scratch folder on the Mac, never WorkDrive.
 - The trimmed short replaces Shorts/<name>.mp4 (same name), its .txt and "All shorts - transcripts.txt" are
   rewritten, the show notes get the new length, and the WorkDrive copy is refreshed if that folder exists.
 """
@@ -30,15 +32,37 @@ MIN_PIECE = 0.05
 
 
 def tdir(sdir: Path) -> Path:
-    return sdir / ".trim"
+    return sdir.parent / library.DATA / "Trim"
 
 
 def state_path(sdir: Path, name: str) -> Path:
     return tdir(sdir) / f"{name[:-4]}.json"
 
 
+def originals(sdir: Path) -> Path:
+    return sdir.parent / library.DATA / "Before trimming"
+
+
 def original(sdir: Path, name: str) -> Path:
-    return sdir / ".originals" / name
+    return originals(sdir) / name
+
+
+def upgrade(sdir: Path) -> None:
+    """1.10 kept these in hidden folders inside Shorts (Shorts/.trim, Shorts/.originals): move them over."""
+    for old, new, pat in ((sdir / ".trim", tdir(sdir), "*.json"), (sdir / ".originals", originals(sdir), "*.mp4")):
+        if not old.is_dir():
+            continue
+        new.mkdir(parents=True, exist_ok=True)
+        for f in old.glob(pat):
+            if not (new / f.name).exists():
+                library.move(f, new / f.name)
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def scratch(folder: Path) -> Path:
+    d = library.scratch_for(folder) / ".trim-work"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def load_state(sdir: Path, name: str) -> dict:
@@ -120,11 +144,11 @@ def retime(words: list[dict], gone: set[int], keep: list[tuple[float, float]]) -
 
 def rebuild(folder: Path, sdir: Path, names: list[str]) -> None:
     """Work out the words of older shorts from the transcript and plan, the way studio.py made them."""
-    work = folder / ".work"
+    tj, pj = library.data_file(folder, "transcript.json"), library.data_file(folder, "plan.json")
     try:
-        words = json.loads((work / "transcript.json").read_text())["words"]
-        data = json.loads((work / "plan.json").read_text())
-    except (OSError, ValueError, KeyError):
+        words = json.loads(tj.read_text())["words"]
+        data = json.loads(pj.read_text())
+    except (OSError, ValueError, KeyError, AttributeError):
         return
     cfg = S.load_config()
     words = S.apply_corrections(words, data.get("corrections", []))
@@ -158,6 +182,8 @@ def short_files(sdir: Path) -> list[str]:
 def info(folder: Path) -> dict:
     sdir = folder / "Shorts"
     names = short_files(sdir) if sdir.is_dir() else []
+    if names:
+        upgrade(sdir)
     missing = [n for n in names if not load_state(sdir, n)]
     if missing:
         rebuild(folder, sdir, missing)
@@ -234,6 +260,7 @@ def save(folder: Path, name: str, cut, a, b, copy: bool = True) -> dict:
     sdir = folder / "Shorts"
     if not re.fullmatch(r"\d\d - [^/]+\.mp4", name) or not (sdir / name).exists():
         return {"error": "That short isn't there any more."}
+    upgrade(sdir)
     st = load_state(sdir, name)
     if not st.get("words"):
         return {"error": "This short can't be trimmed. Remake the episode first."}
@@ -252,19 +279,19 @@ def save(folder: Path, name: str, cut, a, b, copy: bool = True) -> dict:
         length, kept, edited = st["length"], words, False
     else:
         if not orig.exists():
-            orig.parent.mkdir(exist_ok=True)
+            orig.parent.mkdir(parents=True, exist_ok=True)
             os.replace(sdir / name, orig)
         keep = keep_ranges(words, gone, st["length"])
-        tmp = tdir(sdir) / f"{stem}.part.mp4"
-        tdir(sdir).mkdir(exist_ok=True)
+        tmp = scratch(folder) / f"{stem}.part.mp4"      # made on the Mac; only the finished file goes to WorkDrive
         try:
             cut_video(orig, tmp, keep)
+            library.remove(sdir / name)
+            library.move(tmp, sdir / name)
         except BaseException:
             tmp.unlink(missing_ok=True)
             if not (sdir / name).exists():        # never leave him without the short
                 shutil.copy2(orig, sdir / name)
             raise
-        os.replace(tmp, sdir / name)
         length, kept, edited = sum(y - x for x, y in keep), retime(words, gone, keep), True
     (sdir / f"{stem}.txt").write_text(text_block(name, st, kept, length, edited) + "\n")
     refresh_all_txt(sdir)
@@ -281,6 +308,8 @@ def save(folder: Path, name: str, cut, a, b, copy: bool = True) -> dict:
 def keep_edits(sdir: Path) -> dict:
     """Before a remake: the trims he saved, so they can be put back on the new shorts."""
     out = {}
+    if sdir.is_dir():
+        upgrade(sdir)
     for name in short_files(sdir) if sdir.is_dir() else []:
         st = load_state(sdir, name)
         if st.get("edited"):
@@ -290,7 +319,8 @@ def keep_edits(sdir: Path) -> dict:
 
 def reapply(folder: Path, old: dict, log=print) -> dict:
     """After a remake: trim each new short the same way, if its words are exactly the same as before.
-    Returns {name: new length}. WorkDrive is left to studio.py's deliver(), which runs next."""
+    Returns {name: new length}. `old` can come from another folder (the episode in WorkDrive) than `folder`
+    (the scratch folder the new shorts were made in)."""
     sdir, done = folder / "Shorts", {}
     for name, prev in old.items():
         st = load_state(sdir, name)

@@ -205,8 +205,10 @@ function currentHTML(r) {
       `<div class="btns"><button class="primary" data-act="open" data-what="soundtest" data-id="${esc(r.id)}">Open the Sound test folder</button></div>`;
   } else if (r.state === "done") {
     const took = r.finished && r.started ? dur(r.finished - r.started) : "";
-    h += `<p class="msg ok">Done${took ? " in " + took : ""}. Your episode${Number(r.shorts) ? " and " + r.shorts + " shorts are" : " is"} ready.</p>` +
-      stepsHTML(r) + `<div class="btns"><button class="primary" data-act="open" data-what="folder" data-id="${esc(r.id)}">Open the Studio folder</button>` +
+    h += `<p class="msg ok">Done${took ? " in " + took : ""}. Your episode${Number(r.shorts) ? " and " + r.shorts + (Number(r.shorts) === 1 ? " short are" : " shorts are") : " is"} ready.</p>` +
+      (r.where === "pending" ? `<p class="note">The WorkDrive folder wasn't found on this Mac, so this episode is saved on the Mac for now. It moves to WorkDrive by itself once WorkDrive is found (see the Episodes tab).</p>`
+        : r.where === "workdrive" ? `<p class="note">Saved in WorkDrive, in its own episode folder.</p>` : "") +
+      stepsHTML(r) + `<div class="btns"><button class="primary" data-act="open" data-what="folder" data-id="${esc(r.id)}">Open the episode folder</button>` +
       (r.workdrive ? `<button data-act="open" data-what="workdrive" data-id="${esc(r.id)}">Open the WorkDrive copy</button>` : "") +
       `<a class="lbtn" href="/lab?id=${encodeURIComponent(r.id)}">Sound lab: hear and adjust the sound</a>` +
       `<button data-act="soundtest" data-id="${esc(r.id)}">Test sound options</button></div>` +
