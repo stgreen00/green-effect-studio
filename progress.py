@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -272,6 +273,22 @@ def library_post(path: str, body: dict) -> tuple[dict, int]:
             if e["id"] in ids and not e.get("missing"):
                 library.write_meta(e["folder"], kept=bool(body.get("kept")))
         return {"ok": True}, 200
+    if path == "/api/library/rename":
+        e = library.find(str(body.get("id", "")), cfg)
+        if not e or e.get("missing"):
+            return {"error": "That folder isn't there any more."}, 404
+        if being_made(e["folder"]):
+            return {"error": f"{e['name']} is being made right now. Rename it when it's done."}, 409
+        ff = APP / "bin" / "ffmpeg"
+        notes: list[str] = []
+        with TRIM_LOCK:
+            try:
+                new = library.rename_episode(e["folder"], str(body.get("name", ""))[:200],
+                                             ffmpeg=str(ff) if ff.exists() else shutil.which("ffmpeg"),
+                                             log=notes.append)
+            except ValueError as err:
+                return {"error": str(err)}, 400
+        return {"ok": True, "name": new.name, "notes": notes}, 200
     if path == "/api/library/open":
         e = library.find(str(body.get("id", "")), cfg)
         if not e or e.get("missing"):

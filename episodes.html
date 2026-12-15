@@ -30,6 +30,10 @@ p { margin: 6px 0; }
 button { font: 700 14px/1 "Montserrat", sans-serif; min-height: 44px; padding: 0 16px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel2); color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
 button:hover { border-color: var(--lime); }
 button.pri { background: var(--lime); border-color: var(--lime); color: #0b1205; }
+.nm { display: grid; gap: 6px; margin: 14px 0 6px; font-weight: 700; font-size: 13px; }
+.nm input { font: 600 16px "Montserrat", sans-serif; color: var(--ink); background: var(--panel-2, #171a14); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; }
+.nm input:focus { outline: 2px solid var(--lime); outline-offset: 1px; }
+.dlg .err { color: #ff8a7a; }
 .cleanbox { max-width: 300px; display: grid; gap: 8px; justify-items: start; }
 .cleanbox .hint { margin: 0; font-size: 12px; line-height: 1.45; color: var(--ink-3); }
 .cleanbox .hint b { color: var(--ink-2); }
@@ -263,6 +267,7 @@ function epRow(e) {
        L("test", "Sound test"),
        e.run ? `<a class="lb" href="/lab?id=${encodeURIComponent(e.run)}">Sound lab</a>` : "",
        L("rec", "Recording"),
+       e.making ? "" : `<button data-act="rename" data-id="${e.id}">Rename…</button>`,
        e.making ? "" : `<button class="warn" data-act="del" data-id="${e.id}">Delete…</button>`].join("");
   const tree = open && !e.missing ? `<div class="tree">
       <div class="d"><span>Folder: ${esc(e.label || e.folder)}</span><small>${gb(e.size)}</small></div>
@@ -323,6 +328,36 @@ function dialog(title, intro, items, showKept, pool) {
   $("#go").onclick = async () => { const picked = items.filter(i => i.on); close(); await remove(picked); };
   $("#cancel").focus();
 }
+function renameDialog(e) {
+  $("#layer").innerHTML = `<div class="scrim" id="scrim"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dt">
+    <h2 id="dt">Rename episode</h2>
+    <p class="sub">Renames the episode's folder in ${e.where === "workdrive" ? "WorkDrive" : "its place"} and the files named after it: the full episodes, MP3, captions, show notes and the recording. The MP3's title and the show notes' heading change too.</p>
+    <label class="nm"><span>New name</span><input id="nm" type="text" maxlength="80" value="${esc(e.name)}" autocomplete="off" spellcheck="false"></label>
+    <p class="sub">Your shorts, trims, sound and transcript stay exactly as they are. Close any of its files you have open first.</p>
+    <p class="sub err" id="nmerr" hidden></p>
+    <div class="total"><span></span><div class="row"><button id="cancel">Cancel</button><button class="pri" id="go">Rename</button></div></div>
+  </div></div>`;
+  const inp = $("#nm"), go = $("#go"), close = () => $("#layer").innerHTML = "";
+  const check = () => { go.disabled = !inp.value.trim() || inp.value.trim() === e.name; };
+  inp.oninput = check; check();
+  $("#cancel").onclick = close;
+  $("#scrim").onclick = ev => { if (ev.target.id === "scrim") close(); };
+  addEventListener("keydown", function onEsc(ev) { if (ev.key === "Escape") { close(); removeEventListener("keydown", onEsc); } });
+  const run = async () => {
+    if (go.disabled) return;
+    go.disabled = true; go.textContent = "Renaming…";
+    try {
+      const d = await post("/api/library/rename", { id: e.id, name: inp.value.trim() });
+      close(); state.picked.delete(e.id); await load(); toast(`Renamed to “${d.name}”.`);
+    } catch (err) {
+      const m = $("#nmerr"); m.textContent = err.message || "Couldn't rename it."; m.hidden = false;
+      go.textContent = "Rename"; check();
+    }
+  };
+  go.onclick = run;
+  inp.onkeydown = ev => { if (ev.key === "Enter") run(); };
+  inp.focus(); inp.select();
+}
 async function remove(picked) {
   try {
     const d = await post("/api/library/trash", { items: picked.map(i => ({ id: i.e.id, k: i.k })) });
@@ -340,6 +375,7 @@ document.addEventListener("click", async ev => {
   const act = b.dataset.act, e = EP.find(x => x.id === b.dataset.id);
   const P = EP.filter(x => state.picked.has(x.id)), n = P.length, names = n === 1 ? P[0].name : n + " episodes";
   try {
+    if (act === "rename") { renameDialog(e); return; }
     if (act === "star") { await post("/api/library/keep", { ids: [e.id], kept: !e.kept }); await load();
       toast(!e.kept ? `Kept ${e.name}: Clean up will skip it.` : `${e.name} is no longer kept.`); }
     else if (act === "tree") { state.open[e.id] = !state.open[e.id]; render(); }

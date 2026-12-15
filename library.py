@@ -820,6 +820,117 @@ def move_home(folder: Path, wd: Path, log=print) -> Path | None:
     return dest
 
 
+def rename_episode(folder, new_name: str, ffmpeg: str | None = None, log=print) -> Path:
+    """1.11.1: give an episode a new name: its folder, the files named after it (full episodes, MP3, captions,
+    show notes), the recording inside it, the MP3's title and the show notes' heading. Shorts, trims, the
+    transcript, the plan and the saved sound are untouched (none of them use the name). Raises ValueError
+    with a message for him."""
+    folder = Path(folder)
+    m = meta(folder)
+    old = m.get("name") or folder.name
+    raw = (new_name or "").strip()
+    if not raw:
+        raise ValueError("Type a name for the episode.")
+    new = safe_name(raw)
+    if new == old and folder.name == new:
+        raise ValueError("That's already its name.")
+    dest = folder.parent / new
+    case_only = dest.exists() and os.path.samefile(dest, folder)
+    if dest.exists() and not case_only:
+        raise ValueError(f"There's already an episode called “{new}”. Pick another name.")
+    plan = []                                             # (from, to), all inside the folder
+    for p in sorted(folder.iterdir()):
+        if p.is_file() and p.name.startswith(old + " - "):
+            plan.append((p, folder / (new + p.name[len(old):])))
+    rec = video_of(folder, m)
+    new_rec = None
+    if rec and rec.parent == folder:
+        new_rec = folder / (new + (rec.suffix if rec.suffix.lower() in VIDEO_EXT else video_ext(rec)))
+        if new_rec.name != rec.name:
+            plan.append((rec, new_rec))
+    for a, b in plan:
+        if b.exists() and not os.path.samefile(a, b):
+            raise ValueError(f"“{b.name}” is already in the folder. Move it out first.")
+    done = []
+    try:
+        for a, b in plan:
+            if a.name != b.name:
+                os.rename(a, b)
+                done.append((a, b))
+    except OSError as e:
+        for a, b in reversed(done):
+            try:
+                os.rename(b, a)
+            except OSError:
+                pass
+        raise ValueError(f"Couldn't rename the files ({e}). Close any of them that are open, then try again.")
+    # The name inside the files: the MP3's title (podcast apps show it) and the show notes' first line.
+    mp3 = folder / f"{new} - Podcast Audio.mp3"
+    if mp3.is_file() and ffmpeg:
+        tmp = scratch_for(folder) / "rename.mp3"
+        try:
+            tmp.parent.mkdir(parents=True, exist_ok=True)
+            r = subprocess.run([ffmpeg, "-v", "error", "-y", "-i", str(mp3), "-map", "0", "-c", "copy",
+                                "-metadata", f"title={new}", "-id3v2_version", "3", str(tmp)],
+                               capture_output=True, timeout=300)
+            if r.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 0:
+                try:
+                    os.replace(tmp, mp3)
+                except OSError:
+                    shutil.copyfile(tmp, mp3)
+            else:
+                log(f"Couldn't change the MP3's title: {r.stderr.decode(errors='replace')[-300:]}")
+        except (OSError, subprocess.SubprocessError) as e:
+            log(f"Couldn't change the MP3's title ({e}).")
+        finally:
+            tmp.unlink(missing_ok=True)
+    notes = folder / f"{new} - Show Notes.md"
+    if notes.is_file():
+        try:
+            t = notes.read_text()
+            if t.startswith(f"# {old}\n"):
+                notes.write_text(f"# {new}\n" + t[len(f"# {old}\n"):])
+        except (OSError, UnicodeError):
+            pass
+    try:
+        if case_only:
+            tmp_dir = folder.with_name(f"{new}.renaming")
+            os.rename(folder, tmp_dir)
+            os.rename(tmp_dir, dest)
+        elif folder.name != new:
+            os.rename(folder, dest)
+    except OSError as e:
+        raise ValueError(f"The files were renamed, but not the folder ({e}). Close anything open from it and "
+                         "try again.")
+    with Lock():
+        save_registry([e for e in registry() if e["folder"] not in (str(folder), str(dest))])
+    write_meta(dest, name=new, video=str(dest / new_rec.name) if new_rec else m.get("video"), renamed=time.time())
+    # Old runs (Try again, Sound lab, Open folder, the Earlier list) follow the new names.
+    maps = []
+    if rec and new_rec:
+        maps.append((str(rec), str(dest / new_rec.name)))
+    maps.append((str(folder), str(dest)))
+    if STATUS_DIR.is_dir():
+        for sp in STATUS_DIR.glob("*.json"):
+            d, changed = read_json(sp), False
+            for k in ("video", "out", "soundtest", "original"):
+                val = d.get(k)
+                if not isinstance(val, str):
+                    continue
+                for a, b in maps:
+                    if val == a or val.startswith(a + "/"):
+                        d[k], changed = b + val[len(a):], True
+                        break
+            if changed and new_rec and d.get("video") == str(dest / new_rec.name):
+                d["name"] = new_rec.name
+            if changed:
+                st = sp.stat()
+                write_json(sp, d)
+                os.utime(sp, (st.st_atime, st.st_mtime))
+    log(f"Renamed “{old}” to “{new}”.")
+    return dest
+
+
 def sync_pending(cfg: dict | None = None, log=print, busy: set[str] | None = None) -> list[str]:
     """Episodes made while WorkDrive wasn't there go there now. Older (1.9) episodes on the Mac stay put."""
     cfg = cfg or config()
