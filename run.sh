@@ -9,6 +9,24 @@ export PATH="$DEST/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 export HF_HUB_DISABLE_TELEMETRY=1 TOKENIZERS_PARALLELISM=false
 mkdir -p "$DEST/logs" "$SD"
 
+# 1.11.1: macOS can hand a dropped file over by its ID (for example /.vol/16777234/75569), without its name.
+# Swap each one for its real path, so the episode gets the recording's real name.
+if [ $# -gt 0 ] && [ -x "$PY" ] && [ -f "$DEST/progress.py" ]; then
+  fixed=""
+  for f in "$@"; do
+    r="$("$PY" "$DEST/progress.py" realpath "$f" 2>/dev/null)"
+    [ -n "$r" ] && [ -e "$r" ] || r="$f"
+    fixed="${fixed}${r}
+"
+  done
+  set --
+  while IFS= read -r line; do
+    [ -n "$line" ] && set -- "$@" "$line"
+  done <<EOF
+${fixed}
+EOF
+fi
+
 notify() { osascript -e "display notification \"$1\" with title \"Green Effect Studio\" sound name \"$2\"" >/dev/null 2>&1; }
 
 # Progress window: a page on this Mac only. Start it if it isn't running; open it unless it's already open.

@@ -30,6 +30,9 @@ p { margin: 6px 0; }
 button { font: 700 14px/1 "Montserrat", sans-serif; min-height: 44px; padding: 0 16px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel2); color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
 button:hover { border-color: var(--lime); }
 button.pri { background: var(--lime); border-color: var(--lime); color: #0b1205; }
+.cleanbox { max-width: 300px; display: grid; gap: 8px; justify-items: start; }
+.cleanbox .hint { margin: 0; font-size: 12px; line-height: 1.45; color: var(--ink-3); }
+.cleanbox .hint b { color: var(--ink-2); }
 button.warn { border-color: #5a2a25; color: #ffb3ab; }
 button:disabled { opacity: .45; cursor: default; }
 button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
@@ -208,7 +211,8 @@ function render() {
         ? `<div class="where">Saved in WorkDrive: <code>${esc(DATA.folder_label)}</code><button class="toggle" data-act="where">Change…</button></div>`
         : `<div class="where"><span>The WorkDrive folder for your episodes wasn't found on this Mac, so new episodes are saved in <code>${esc(DATA.folder_label)}</code> for now. They move to WorkDrive by themselves once it's found (is WorkDrive TrueSync running?).</span><button class="toggle" data-act="where">Pick the WorkDrive folder…</button></div>`}
     </div>
-    <div class="row"><button class="pri" data-act="clean">Clean up…${clean ? " (" + gb(clean) + ")" : ""}</button></div>
+    <div class="cleanbox"><button class="pri" data-act="clean">Clean up…${clean ? " (" + gb(clean) + ")" : ""}</button>
+      <p class="hint"><b>Frees space on your Mac.</b> Removes the working files the app keeps for remakes and the Sound lab, and old sound tests. Your episodes, MP3s, shorts, trims and show notes stay. Best once you're finished with an episode's sound. It shows you the list first, and everything goes to the Trash.</p></div>
   </section>
   ${oldBanner()}
   ${EP.length ? `<div class="bulk${P.length ? " on" : ""}" role="toolbar" aria-label="Selected episodes">
@@ -340,7 +344,7 @@ document.addEventListener("click", async ev => {
       toast(!e.kept ? `Kept ${e.name}: Clean up will skip it.` : `${e.name} is no longer kept.`); }
     else if (act === "tree") { state.open[e.id] = !state.open[e.id]; render(); }
     else if (act === "fold") { state.shut[b.dataset.k] = b.getAttribute("aria-expanded") === "true"; remember(); render(); }
-    else if (act === "clean") dialog("Clean up", "Old tests and leftover files from recordings you haven't starred. Your finished episodes, MP3s and shorts stay unless you delete them yourself.", cleanupItems(), true);
+    else if (act === "clean") dialog("Clean up", "Frees space on your Mac: the working files kept for remakes and the Sound lab, sound tests, and test runs you haven't starred. Your finished episodes, MP3s, shorts, trims and show notes stay. After this, a Remake or the Sound lab redoes the sound once (a few minutes).", cleanupItems(), true);
     else if (act === "del") dialog(`Delete ${e.name}`, delIntro([e]), deleteItems([e]), false, [e]);
     else if (act === "open") await post("/api/library/open", { id: e.id, k: b.dataset.k });
     else if (act === "locate") { const d = await post("/api/library/locate", { id: e.id }); if (d.ok) { await load(); toast(`Found ${e.name}.`); } }

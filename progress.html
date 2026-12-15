@@ -87,6 +87,13 @@ h2 { font: 400 20px/1 "Anton", Impact, sans-serif; letter-spacing: .03em; text-t
 .row .n { font-weight: 700; overflow-wrap: anywhere; }
 .row .w { font-size: 12px; color: var(--ink-3); }
 .row button { padding: 8px 12px; font-size: 12px; }
+.row.hx { grid-template-columns: auto 1fr auto auto; }
+.row button.x { width: 30px; height: 30px; padding: 0; border-radius: 50%; font: 400 18px/1 "Montserrat", sans-serif; color: var(--ink-3); background: transparent; }
+.row button.x:hover { color: var(--ink); border-color: var(--ink-3); }
+.eh { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.eh button.clear { padding: 8px 12px; font-size: 12px; margin-bottom: 10px; }
+button.link { padding: 0; border: 0; background: none; color: var(--lime); font: 600 13px "Montserrat", sans-serif; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 560px) { .row.hx { grid-template-columns: auto 1fr auto; } .row.hx .rb, .row.hx > button:not(.x) { grid-column: 1 / -1; } }
 .chip { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; padding: 3px 8px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
 .chip.done { color: var(--lime); } .chip.failed { color: var(--bad); } .chip.queued { color: var(--yellow); } .chip.running { color: var(--lime); }
 ol.pick { margin: 10px 0 0; padding-left: 1.4em; color: var(--ink-2); }
@@ -208,6 +215,7 @@ function currentHTML(r) {
     h += `<p class="msg ok">Done${took ? " in " + took : ""}. Your episode${Number(r.shorts) ? " and " + r.shorts + (Number(r.shorts) === 1 ? " short are" : " shorts are") : " is"} ready.</p>` +
       (r.where === "pending" ? `<p class="note">The WorkDrive folder wasn't found on this Mac, so this episode is saved on the Mac for now. It moves to WorkDrive by itself once WorkDrive is found (see the Episodes tab).</p>`
         : r.where === "workdrive" ? `<p class="note">Saved in WorkDrive, in its own episode folder.</p>` : "") +
+      (r.original ? `<p class="note">A copy of your recording is in the episode folder. Your original is still where it was: delete it yourself once you've checked the episode. <button class="link" data-act="open" data-what="original" data-id="${esc(r.id)}">Show the original</button></p>` : "") +
       stepsHTML(r) + `<div class="btns"><button class="primary" data-act="open" data-what="folder" data-id="${esc(r.id)}">Open the episode folder</button>` +
       (r.workdrive ? `<button data-act="open" data-what="workdrive" data-id="${esc(r.id)}">Open the WorkDrive copy</button>` : "") +
       `<a class="lbtn" href="/lab?id=${encodeURIComponent(r.id)}">Sound lab: hear and adjust the sound</a>` +
@@ -224,15 +232,17 @@ function currentHTML(r) {
   return h + "</section>";
 }
 
-function rowHTML(r) {
+function rowHTML(r, earlier) {
   const st = r.mode === "soundtest";
   const label = st && r.state === "done" ? "Sound test" : ({ done: "Done", failed: "Failed", queued: "Up next", running: "Working" }[r.state] || r.state);
   const t = r.finished || r.started || r.queued;
   const btn = st && r.state === "done" ? `<button data-act="open" data-what="soundtest" data-id="${esc(r.id)}">Open sound test</button>`
     : r.state === "done" ? `<span class="rb"><a class="lbtn" href="/lab?id=${encodeURIComponent(r.id)}">Sound lab</a> <button data-act="soundtest" data-id="${esc(r.id)}">Test sound</button> <button data-act="open" data-what="folder" data-id="${esc(r.id)}">Open folder</button></span>`
     : r.state === "failed" ? `<button data-act="retry" data-id="${esc(r.id)}">Try again</button>` : "<span></span>";
-  return `<div class="row"><span class="chip ${esc(r.state)}">${esc(label)}</span><div><div class="n">${esc(r.name || "")}</div>` +
-    `<div class="w">${t ? when(t) : ""}</div></div>${btn}</div>`;
+  const x = earlier && r.state !== "running" && r.state !== "queued"
+    ? `<button class="x" data-act="hide" data-id="${esc(r.id)}" title="Remove from this list" aria-label="Remove ${esc(r.name || "this run")} from this list">×</button>` : "";
+  return `<div class="row${x ? " hx" : ""}"><span class="chip ${esc(r.state)}">${esc(label)}</span><div><div class="n">${esc(r.name || "")}</div>` +
+    `<div class="w">${t ? when(t) : ""}</div></div>${btn}${x}</div>`;
 }
 
 function render(data) {
@@ -249,8 +259,10 @@ function render(data) {
   const upNext = queued.filter((r) => r !== current);
   const earlier = runs.filter((r) => r !== current && r.state !== "queued").slice(0, 8);
   let h = currentHTML(current);
-  if (upNext.length) h += "<h2>Up next</h2><div class='list'>" + upNext.map(rowHTML).join("") + "</div>";
-  if (earlier.length) h += "<h2>Earlier</h2><div class='list'>" + earlier.map(rowHTML).join("") + "</div>";
+  if (upNext.length) h += "<h2>Up next</h2><div class='list'>" + upNext.map((r) => rowHTML(r, false)).join("") + "</div>";
+  if (earlier.length) h += `<div class="eh"><h2>Earlier</h2><button class="clear" data-act="hideall" data-keep="${esc(current.id)}">Clear history</button></div>` +
+    "<div class='list'>" + earlier.map((r) => rowHTML(r, true)).join("") + "</div>" +
+    "<p class='note'>Clearing only tidies this list. Your episodes and their files stay (see the Episodes tab).</p>";
   $("#main").innerHTML = h;
   document.title = current.state === "running" ? `${Math.floor(overall(current) * 100)}% · ${current.step_name || "Working"} · Green Effect Studio`
     : current.state === "done" && current.mode === "soundtest" ? "♪ Sound test ready · Green Effect Studio"
@@ -287,7 +299,8 @@ document.addEventListener("toggle", (e) => {
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("button[data-act]");
   if (!b) return;
-  const body = { id: b.dataset.id, what: b.dataset.what };
+  const body = { id: b.dataset.id, what: b.dataset.what, keep: b.dataset.keep };
+  if (b.dataset.act === "hideall" && !confirm("Clear the Earlier list?\n\nThis only tidies the list. Your episodes and their files stay.")) return;
   b.disabled = true;
   try {
     const res = await fetch("/api/" + b.dataset.act, { method: "POST", headers: { "Content-Type": "application/json", "X-GES": "1" }, body: JSON.stringify(body) });
@@ -296,6 +309,10 @@ document.addEventListener("click", async (e) => {
     else if (b.dataset.act === "retry") toast("Starting again…");
     else if (b.dataset.act === "soundtest") toast("Making the sound test (about a minute)…");
     else if (b.dataset.act === "remake") toast("Remaking with your sound…");
+    if ((b.dataset.act === "hide" || b.dataset.act === "hideall") && !d.error) {
+      toast(b.dataset.act === "hide" ? "Removed from the list." : "History cleared.");
+      const r = await fetch("/api/runs", { cache: "no-store" }); render(await r.json());
+    }
   } catch (_) { toast("Couldn't reach the app."); }
   setTimeout(() => (b.disabled = false), 1500);
 });

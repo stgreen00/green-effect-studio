@@ -34,10 +34,10 @@ Drop in a podcast recording and get back a finished episode, captions, podcast a
 
 **Episodes tab** (in the progress window): every recording you've dropped, by year and month.
 - Open the folder, full episode, MP3, show notes or shorts with one click.
-- **★ Keep** the ones that matter. **Clean up…** moves old tests and leftover files (sound tests, Sound lab tracks, working files) from the others to the Trash.
+- **★ Keep** the ones that matter. **Clean up…** frees space on your Mac: it moves old tests and leftover files (sound tests, Sound lab tracks, working files) from the others to the Trash. Your episodes, MP3s, shorts, trims and show notes stay. Best once you're finished with an episode's sound: afterwards a Remake or the Sound lab redoes the sound once.
 - Tick several to keep, clean, remake with your sound, or delete them at once.
 - Everything goes to your Mac's **Trash**, never deleted for good. **Undo** works for a few seconds.
-- Recordings on another drive or in iCloud stay where they are; the episode links to them.
+- Since 1.11.1 a **copy** of your recording goes into the episode folder and your original stays where it was. Delete the original yourself once you've checked the episode (the Done card has **Show the original**).
 - Episodes from before 1.11 (on the Mac only) show **On this Mac**, with a **Delete them…** button. To keep one, Remake it: it moves to WorkDrive first.
 
 **Trim shorts tab:** cut words out of a short, or make it start later or end sooner.
@@ -68,6 +68,7 @@ The first time, macOS may ask to allow notifications or file access. Click **All
 - **Updates install themselves.** Each time you drop a video, the app checks GitHub for a newer version, installs it and then runs your episode. When that happens you'll see a notification saying "Updated to version …".
 - **What stays untouched:** your settings (`config.json`), your Claude sign-in, your logs and your videos.
 - **1.9:** the first video after this update moves your older `<video name> - Studio` folders (and their recordings) into Movies › Green Effect Episodes.
+- **1.11.1:** episodes keep the recording's real name, your original recording stays where it was, and the Progress page's Earlier list has an × on each row and **Clear history**.
 - **1.11:** new episodes go to WorkDrive. The separate "Green Effect - Shorts to review" copy stopped (everything is in the episode folder now); delete that old folder in WorkDrive whenever you like.
 - **If you're offline:** it skips the check and uses the version you have.
 - **Code:** https://github.com/stgreen00/green-effect-studio

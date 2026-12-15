@@ -1436,9 +1436,11 @@ def main() -> None:
     except Exception as e:  # noqa: BLE001
         log(f"Couldn't check WorkDrive for saved settings ({e}).")
     cfg = load_config()
-    src = args.video.expanduser().resolve()
+    given = args.video.expanduser()
+    src = library.real_path(given) if given.exists() else given.resolve()
     if not src.exists():
         raise SystemExit(f"Can't find {src}")
+    log(f"Recording: {src}" + (f"\n  (macOS passed it as {given})" if str(given) != str(src) else ""))
     stem = src.stem
     # 1.11: the episode folder ("home") is in WorkDrive; everything is made in its scratch folder on the Mac
     # ("out") and the finished files move into the episode folder at the end (library.publish).
@@ -1466,8 +1468,10 @@ def main() -> None:
             pass
     shown = home or out
     if not args.out:
+        orig = library.meta(home).get("source") if home else None
         STATUS.set(video=str(src), name=src.name, out=str(shown), stage=str(out),
-                   where=library.where(shown, library.studio_home(cfg, search=False)))
+                   where=library.where(shown, library.studio_home(cfg, search=False)),
+                   original=orig if orig and orig != str(src) and os.path.exists(orig) else "")
     work = out / ".work"
     work.mkdir(parents=True, exist_ok=True)
     fonts_link = work / "fonts"
@@ -1478,7 +1482,7 @@ def main() -> None:
     limit = args.preview
     duration = min(info["duration"], limit) if limit else info["duration"]
     if home:
-        library.write_meta(home, name=stem, video=str(src), recorded=library.recorded(src),
+        library.write_meta(home, name=stem, video=str(src), recorded=library.meta(home).get("recorded") or library.recorded(src),
                            duration=round(info["duration"], 1), preview=limit or 0)
     log(f"{src.name}: {info['width']}x{info['height']}, {duration / 60:.1f} min")
     if info["height"] < 2000 and not (args.episode_only or args.sound_test or args.sound_lab or args.save_sound or args.sound_lab_ai):

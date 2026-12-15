@@ -215,6 +215,66 @@ def move(src, dest) -> None:
         src.unlink()
 
 
+def real_path(p) -> Path:
+    """The file's real place and name. macOS sometimes hands a dropped file over by its ID (a path such as
+    /.vol/16777234/75569, with no name or extension): that made the 1.11.0 episode "75569". The open file
+    knows its real path (F_GETPATH)."""
+    p = Path(p)
+    get = getattr(fcntl, "F_GETPATH", None)
+    if get is not None:
+        try:
+            fd = os.open(p, os.O_RDONLY)
+            try:
+                return Path(os.fsdecode(fcntl.fcntl(fd, get, b"\0" * 1024).split(b"\0", 1)[0]))
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+    try:
+        return Path(os.path.realpath(p))
+    except OSError:
+        return p
+
+
+def video_ext(p) -> str:
+    """An extension for a recording that arrived without one, from the file's first bytes."""
+    try:
+        with open(p, "rb") as f:
+            head = f.read(16)
+    except OSError:
+        return ".mov"
+    if head[:4] == b"\x1a\x45\xdf\xa3":
+        return ".webm" if b"webm" in head else ".mkv"
+    if head[4:8] == b"ftyp":
+        return ".mov" if head[8:12] == b"qt  " else ".mp4"
+    return ".mov"
+
+
+def clone_or_copy(src, dest) -> None:
+    """A copy that keeps the original. On the Mac's own disk an APFS clone is instant and takes no extra
+    space; anywhere else it's a plain copy, checked by size."""
+    src, dest = Path(src), Path(dest)
+    tmp = dest.with_name(dest.name + ".copying")
+    tmp.unlink(missing_ok=True)
+    done = False
+    if os.uname().sysname == "Darwin":
+        try:
+            import ctypes
+            libc = ctypes.CDLL(None, use_errno=True)
+            done = libc.clonefile(os.fsencode(src), os.fsencode(tmp), 0) == 0
+        except (OSError, AttributeError):
+            done = False
+    try:
+        if not done:
+            shutil.copy2(src, tmp)
+        if os.stat(tmp).st_size != os.stat(src).st_size:
+            raise OSError(f"the copy of {src.name} came out a different size")
+        os.rename(tmp, dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def remove(p) -> None:
     p = Path(p)
     if p.is_dir() and not p.is_symlink():
@@ -475,7 +535,8 @@ def write_meta(folder, **kw) -> dict:
         (Path(folder) / META).unlink(missing_ok=True)       # 1.9's hidden file: Studio data has it now
     except OSError:
         pass
-    register(folder, name=d.get("name"), recorded=d.get("recorded"), video=d.get("video"), uid=d.get("uid"))
+    register(folder, name=d.get("name"), recorded=d.get("recorded"), video=d.get("video"), uid=d.get("uid"),
+             source=d.get("source"))
     return d
 
 
@@ -652,7 +713,7 @@ def clean_stages(keep: set[str] | None = None) -> None:
 
 def adopt(src: Path, cfg: dict, log=print) -> tuple[Path, Path]:
     """Give a dropped recording its episode folder (in WorkDrive; on this Mac for now if WorkDrive isn't
-    there), moving the recording in. Returns (recording, episode folder). Never raises: on any problem it
+    there), copying the recording in (1.11.1; 1.9-1.11.0 moved it). Returns (recording, episode folder). Never raises: on any problem it
     keeps the 1.8 layout."""
     stem = src.stem
     legacy = src.parent / f"{stem} - Studio"
@@ -668,7 +729,7 @@ def adopt(src: Path, cfg: dict, log=print) -> tuple[Path, Path]:
             home = here
         else:                                                 # a recording the episode links to, dropped again
             home = next((Path(e["folder"]) for e in registry()
-                         if e.get("video") == str(src) and Path(e["folder"]).is_dir()), None)
+                         if str(src) in (e.get("video"), e.get("source")) and Path(e["folder"]).is_dir()), None)
         if home is not None:
             if in_wd and where(home, lib) != "workdrive":
                 new = move_home(home, lib, log)
@@ -682,18 +743,32 @@ def adopt(src: Path, cfg: dict, log=print) -> tuple[Path, Path]:
                 move(legacy, dest)                             # an older run's folder: keeps its saved steps
                 log(f"Moved {legacy.name} into {dest.parent.name} as {dest.name}.")
             dest.mkdir(parents=True, exist_ok=True)
-            if (cfg.get("library") or {}).get("move_recording", True):
-                if movable(src, lib) and not (dest / src.name).exists():
+        lc = cfg.get("library") or {}
+        source = when = None
+        if lc.get("move_recording", True):
+            name = src.name if src.suffix.lower() in VIDEO_EXT else src.name + video_ext(src)
+            if lc.get("keep_original", True):              # 1.11.1: a copy goes in; he deletes the original himself
+                if src.parent != dest and not (dest / name).exists():
+                    log(f"Copying the recording into its episode folder:\n    {dest}")
                     try:
-                        os.rename(src, dest / src.name)
-                        src = dest / src.name
-                        log(f"Moved the recording into its episode folder:\n    {dest}")
+                        when = recorded(src)                   # the copy is new: keep the recording's own date
+                        clone_or_copy(src, dest / name)
+                        source, src = str(src), dest / name
+                        log(f"Copied. Your original is still here (delete it yourself once you've checked):\n    {source}")
                     except OSError as e:
-                        log(f"The recording stays where it is ({e}). The episode folder links to it.")
-                elif src.parent != dest:
-                    log("The recording stays where it is (another drive or another synced folder). "
-                        "The episode folder links to it.")
-        write_meta(dest, video=str(src), pending=not in_wd)
+                        log(f"Couldn't copy the recording ({e}). The episode folder links to the original.")
+            elif movable(src, lib) and not (dest / name).exists():
+                try:
+                    os.rename(src, dest / name)
+                    src = dest / name
+                    log(f"Moved the recording into its episode folder:\n    {dest}")
+                except OSError as e:
+                    log(f"The recording stays where it is ({e}). The episode folder links to it.")
+            elif src.parent != dest:
+                log("The recording stays where it is (another drive or another synced folder). "
+                    "The episode folder links to it.")
+        write_meta(dest, video=str(src), source=source, pending=not in_wd,
+                   recorded=when if source else None)
         if not in_wd:
             log("The WorkDrive folder for episodes wasn't found on this Mac (is WorkDrive TrueSync running?), so "
                 f"this episode is saved on the Mac for now:\n    {dest}\n  It moves to WorkDrive by itself once "

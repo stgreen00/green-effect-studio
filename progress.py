@@ -92,9 +92,11 @@ def runs() -> list[dict]:
     for old in files[KEEP:]:
         old.unlink(missing_ok=True)
     out = []
-    for p in files[:12]:
+    for p in files:
+        if len(out) >= 12:
+            break
         d = read_json(p)
-        if not d:
+        if not d or d.get("hidden"):              # 1.11.1: removed from the list with × / Clear history
             continue
         d["id"] = p.stem
         if d.get("state") == "running" and d.get("pid") and not alive(d["pid"]) \
@@ -582,14 +584,33 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/api/open" and d:
             target = {"folder": d.get("out"), "log": d.get("log"), "video": d.get("video"),
-                      "workdrive": d.get("workdrive"), "soundtest": d.get("soundtest")}.get(what)
+                      "workdrive": d.get("workdrive"), "soundtest": d.get("soundtest"),
+                      "original": d.get("original")}.get(what)
             if what == "folder" and target and not os.path.isdir(target):
                 target, what = d.get("video"), "video"
             if target and os.path.exists(target):
-                cmd = {"log": ["open", "-e", target], "video": ["open", "-R", target]}.get(what, ["open", target])
+                cmd = {"log": ["open", "-e", target], "video": ["open", "-R", target],
+                       "original": ["open", "-R", target]}.get(what, ["open", target])
                 subprocess.run(cmd, capture_output=True)
                 return self.send_json({"ok": True})
             return self.send_json({"error": "That file isn't there any more."}, 404)
+        if path in ("/api/hide", "/api/hideall"):
+            # 1.11.1: × and Clear history only hide rows. The status files stay (the Sound lab and the Episodes
+            # tab still use them); the oldest are removed as before, after KEEP runs.
+            if path == "/api/hide" and not d:
+                return self.send_json({"error": "That run isn't there any more."}, 404)
+            todo = [(STATUS_DIR / f"{rid}.json", d)] if path == "/api/hide" else \
+                [(p, read_json(p)) for p in STATUS_DIR.glob("*.json")]
+            keep = os.path.basename(str(body.get("keep", "")))
+            n = 0
+            for p, x in todo:
+                if x and x.get("state") not in ("running", "queued") and p.stem != keep and not x.get("hidden"):
+                    x["hidden"] = True
+                    st = p.stat()
+                    write_json(p, {k: v for k, v in x.items() if k not in ("id", "tail")})
+                    os.utime(p, (st.st_atime, st.st_mtime))   # keep its place: the list is sorted by time
+                    n += 1
+            return self.send_json({"ok": True, "hidden": n})
         if path.startswith("/api/library/"):
             res, code = library_post(path, body)
             return self.send_json(res, code)
@@ -675,6 +696,8 @@ def serve() -> None:
 if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] == "serve":
         serve()
+    elif len(sys.argv) >= 3 and sys.argv[1] == "realpath":
+        print(library.real_path(sys.argv[2]))         # run.sh: the dropped file's real name (1.11.1)
     elif len(sys.argv) >= 3 and sys.argv[1] == "mark":
         mark(sys.argv[2], sys.argv[3:])
     else:
