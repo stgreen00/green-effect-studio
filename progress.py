@@ -9,6 +9,7 @@ Standard library only, so it works with the app's own Python and no extra instal
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -19,6 +20,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+import library
 
 APP = Path(__file__).resolve().parent
 STATUS_DIR = APP / "logs" / "status"
@@ -159,6 +162,219 @@ def lab_info(rid: str, ai: bool = False) -> tuple[dict, int]:
     return info, 200
 
 
+# ───────────────────────── episodes (1.9) ─────────────────────────
+
+PENDING: dict[str, dict] = {}         # token -> {"paths": [...], "forget": [...], "timer": Timer}
+PENDING_LOCK = threading.Lock()
+GRACE = 12                            # seconds Undo works before things go to the Trash
+TRASH_ERRORS: list[str] = []          # what the Mac wouldn't move to the Trash (shown once on the page)
+
+
+def osa_choose_folder(prompt: str, default: str = "") -> str:
+    """Finder's folder picker. Returns "" when cancelled (or off a Mac)."""
+    lines = ["on run argv", "set d to item 1 of argv"]
+    lines += ['try', 'set f to choose folder with prompt (item 2 of argv) default location (POSIX file d as alias)',
+              'on error number n', 'if n is -128 then return ""',
+              'set f to choose folder with prompt (item 2 of argv)', 'end try',
+              "return POSIX path of f", "end run"]
+    args = ["osascript"]
+    for ln in lines:
+        args += ["-e", ln]
+    try:
+        r = subprocess.run(args + [default or str(Path.home()), prompt], capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip().rstrip("/") if r.returncode == 0 else ""
+
+
+def library_data() -> dict:
+    cfg = library.config()
+    if not library.MIGRATED.exists() and not busy():
+        try:
+            library.migrate(cfg, log=lambda *_: None)
+        except Exception:  # noqa: BLE001  shown as before; studio.py tries again on the next video
+            pass
+    d = library.scan(cfg)
+    with PENDING_LOCK:
+        gone = {p for v in PENDING.values() for p in v["paths"]} | {f for v in PENDING.values() for f in v["forget"]}
+    if gone:      # waiting for the Trash: hide them, as if already gone
+        keep = []
+        for e in d["episodes"]:
+            if e["folder"] in gone:
+                continue
+            m = library.meta(e["folder"]) if not e.get("missing") else {}
+            paths = library.part_paths(Path(e["folder"]), m) if not e.get("missing") else {}
+            for k, ps in paths.items():
+                if all(str(p) in gone for p in ps):
+                    e["parts"].pop(k, None)
+            e["size"] = sum(p["size"] for p in e["parts"].values())
+            keep.append(e)
+        d["episodes"] = keep
+    active = [r for r in runs() if r.get("state") in ("running", "queued")]
+    outs = {os.path.realpath(r["out"]) for r in active if r.get("out")}
+    vids = {os.path.realpath(r["video"]) for r in active if r.get("video")}
+    for e in d["episodes"]:
+        rec = (library.meta(e["folder"]) if not e.get("missing") else {}).get("video")
+        e["making"] = os.path.realpath(e["folder"]) in outs or bool(rec and os.path.realpath(rec) in vids)
+    d["busy"] = bool(active)
+    d["trash_errors"] = [os.path.basename(p) for p in TRASH_ERRORS]
+    TRASH_ERRORS.clear()
+    return d
+
+
+def finish_pending(token: str) -> None:
+    with PENDING_LOCK:
+        job = PENDING.pop(token, None)
+    if not job:
+        return
+    left = library.to_trash(job["paths"])
+    for f in job["forget"]:
+        library.forget(f)
+    for p in job["paths"]:                       # a whole episode folder that went: forget it too
+        if p in job["folders"] and p not in left:
+            library.forget(p)
+    if left:
+        TRASH_ERRORS.extend(left)
+        (STATUS_DIR.parent / "library-trash-errors.txt").write_text("\n".join(left) + "\n")
+
+
+def flush_pending() -> None:
+    with PENDING_LOCK:
+        tokens = list(PENDING)
+    for t in tokens:
+        PENDING[t]["timer"].cancel()
+        finish_pending(t)
+
+
+def library_post(path: str, body: dict) -> tuple[dict, int]:
+    cfg = library.config()
+    ids = [str(i) for i in body.get("ids", []) if isinstance(i, str)]
+    if path == "/api/library/keep":
+        for e in library.scan(cfg)["episodes"]:
+            if e["id"] in ids and not e.get("missing"):
+                library.write_meta(e["folder"], kept=bool(body.get("kept")))
+        return {"ok": True}, 200
+    if path == "/api/library/open":
+        e = library.find(str(body.get("id", "")), cfg)
+        if not e or e.get("missing"):
+            return {"error": "That folder isn't there any more."}, 404
+        k = body.get("k")
+        folder = Path(e["folder"])
+        paths = library.part_paths(folder, library.meta(folder))
+        if k == "folder":
+            target, reveal = folder, False
+        elif k == "wd":
+            target, reveal = e.get("workdrive"), False
+        elif k in ("rec",):
+            target, reveal = (paths.get(k) or [None])[0], True
+        elif k in paths:
+            target, reveal = paths[k][0], False
+        else:
+            target, reveal = None, False
+        if not target or not os.path.exists(target):
+            return {"error": "That file isn't there any more."}, 404
+        subprocess.run(["open", "-R", str(target)] if reveal else ["open", str(target)], capture_output=True)
+        return {"ok": True}, 200
+    if path == "/api/library/trash":
+        items = body.get("items")
+        if not isinstance(items, list) or not items:
+            return {"error": "Nothing picked."}, 400
+        eps = {e["id"]: e for e in library.scan(cfg)["episodes"]}
+        busy_videos = {os.path.realpath(r["video"]) for r in runs()
+                       if r.get("state") in ("running", "queued") and r.get("video")}
+        busy_outs = {os.path.realpath(r["out"]) for r in runs() if r.get("state") in ("running", "queued") and r.get("out")}
+        want: dict[str, list[str]] = {}
+        for it in items:
+            if isinstance(it, dict) and it.get("id") in eps and it.get("k") in (
+                    "all", "forget", *[k for k, _ in library.PARTS]):
+                want.setdefault(it["id"], []).append(it["k"])
+        paths, forget, folders = [], [], []
+        for eid, keys in want.items():
+            e = eps[eid]
+            if os.path.realpath(e["folder"]) in busy_outs:
+                return {"error": f"{e['name']} is being made right now. Wait until it's finished."}, 409
+            if "forget" in keys or e.get("missing"):
+                forget.append(e["folder"])
+                continue
+            every = {k for k in e["parts"]}
+            if "all" in keys or (every and every <= set(keys)):
+                keys = ["all"] + (["rec"] if "rec" in keys else [])
+                folders.append(e["folder"])
+            for p in library.targets(e, keys):
+                if os.path.realpath(p) in busy_videos:
+                    return {"error": f"{e['name']} is being made right now. Wait until it's finished."}, 409
+                paths.append(str(p))
+        if not paths and not forget:
+            return {"error": "Nothing left to remove."}, 404
+        token = hashlib.sha1(os.urandom(8)).hexdigest()[:10]
+        timer = threading.Timer(GRACE, finish_pending, [token])
+        with PENDING_LOCK:
+            PENDING[token] = {"paths": paths, "forget": forget, "folders": folders, "timer": timer}
+        timer.daemon = True
+        timer.start()
+        size = sum(library.size_of(p) for p in paths)
+        return {"ok": True, "token": token, "bytes": size, "grace": GRACE}, 200
+    if path == "/api/library/undo":
+        token = str(body.get("token", ""))
+        with PENDING_LOCK:
+            job = PENDING.pop(token, None)
+        if not job:
+            return {"error": "Too late: it's already in the Trash. You can drag it back from there."}, 410
+        job["timer"].cancel()
+        return {"ok": True}, 200
+    if path == "/api/library/remake":
+        if busy():
+            return {"error": "Wait until the current video is finished."}, 409
+        videos = []
+        for e in library.scan(cfg)["episodes"]:
+            if e["id"] in ids and not e.get("missing"):
+                rec = library.part_paths(Path(e["folder"]), library.meta(e["folder"])).get("rec")
+                if rec:
+                    videos.append(str(rec[0]))
+        if not videos:
+            return {"error": "The recordings aren't there any more."}, 404
+        spawn_run(videos)
+        return {"ok": True, "count": len(videos)}, 200
+    if path == "/api/library/forget":
+        e = library.find(str(body.get("id", "")), cfg)
+        if e:
+            library.forget(e["folder"])
+        return {"ok": True}, 200
+    if path == "/api/library/locate":
+        e = library.find(str(body.get("id", "")), cfg)
+        if not e:
+            return {"error": "not found"}, 404
+        new = osa_choose_folder(f"Where is the folder for {e['name']} now?", str(library.root(cfg)))
+        if not new:
+            return {"ok": False}, 200
+        library.relocate(e["folder"], new)
+        m = library.meta(new)
+        if not m.get("name"):
+            library.write_meta(new, name=e["name"], recorded=e.get("date"))
+        return {"ok": True}, 200
+    if path == "/api/library/where":
+        new = osa_choose_folder("Where should new episodes go?", str(library.root(cfg)))
+        if not new:
+            return {"ok": False}, 200
+        user = APP / "config.json"
+        try:
+            c = json.loads(user.read_text()) if user.exists() else {}
+        except ValueError:
+            return {"error": "config.json has a typo, so the setting wasn't saved."}, 500
+        c.setdefault("library", {})["folder"] = new
+        library.write_json(user, c)
+        return {"ok": True, "folder": new}, 200
+    return {"error": "not found"}, 404
+
+
+def spawn_run(videos: list[str], extra: str = "") -> None:
+    env = {k: v for k, v in os.environ.items() if k not in ("GES_STATUS", "GES_UPDATED", "GES_IDS", "GES_STUDIO_ARGS")}
+    if extra:
+        env["GES_STUDIO_ARGS"] = extra
+    subprocess.Popen(["bash", str(APP / "run.sh"), *videos], env=env, start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 # ───────────────────────── web server ─────────────────────────
 
 LAST_POLL = 0.0
@@ -204,6 +420,11 @@ class Handler(BaseHTTPRequestHandler):
             f = Path(d.get("out", "/nonexistent")) / "Sound lab" / f"{kind}"
             if kind in ("original.wav", "voice.wav", "ai.wav") and f.is_file():
                 return self.send(200, f.read_bytes(), "audio/wav")
+        if path in ("/episodes", "/episodes.html"):
+            return self.send(200, (APP / "episodes.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/api/library":
+            LAST_POLL = time.time()
+            return self.send_json(library_data())
         if path in ("/", "/index.html"):
             return self.send(200, (APP / "progress.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/logo.png":
@@ -239,6 +460,9 @@ class Handler(BaseHTTPRequestHandler):
                 subprocess.run(cmd, capture_output=True)
                 return self.send_json({"ok": True})
             return self.send_json({"error": "That file isn't there any more."}, 404)
+        if path.startswith("/api/library/"):
+            res, code = library_post(path, body)
+            return self.send_json(res, code)
         if path == "/api/savesound" and d:
             sound = body.get("sound")
             if not isinstance(sound, dict):
@@ -256,12 +480,8 @@ class Handler(BaseHTTPRequestHandler):
             video = d.get("video")
             if not video or not os.path.exists(video):
                 return self.send_json({"error": "The original video isn't there any more."}, 404)
-            env = {k: v for k, v in os.environ.items()
-                   if k not in ("GES_STATUS", "GES_UPDATED", "GES_IDS", "GES_STUDIO_ARGS")}
-            if path == "/api/soundtest" or (d.get("mode") == "soundtest" and path == "/api/retry"):
-                env["GES_STUDIO_ARGS"] = "--sound-test"
-            subprocess.Popen(["bash", str(APP / "run.sh"), video], env=env, start_new_session=True,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            test = path == "/api/soundtest" or (d.get("mode") == "soundtest" and path == "/api/retry")
+            spawn_run([video], "--sound-test" if test else "")
             return self.send_json({"ok": True})
         self.send_json({"error": "not found"}, 404)
 
@@ -280,6 +500,7 @@ def serve() -> None:
     PORT_FILE.write_text(str(httpd.server_address[1]))
 
     def stop(*_):
+        flush_pending()
         if PORT_FILE.exists() and PORT_FILE.read_text().strip() == str(httpd.server_address[1]):
             PORT_FILE.unlink(missing_ok=True)
         threading.Thread(target=httpd.shutdown, daemon=True).start()

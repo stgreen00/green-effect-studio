@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Episodes · Green Effect Studio</title>
+<link rel="icon" href="/logo.png">
+<style>
+@font-face { font-family: "Anton"; src: url(/fonts/Anton-Regular.ttf); }
+@font-face { font-family: "Montserrat"; src: url(/fonts/Montserrat-SemiBold.ttf); font-weight: 400 600; }
+@font-face { font-family: "Montserrat"; src: url(/fonts/Montserrat-ExtraBold.ttf); font-weight: 700 800; }
+:root { --bg: #000; --panel: #0f110d; --panel2: #171a14; --line: #2a2f24; --ink: #fff; --ink2: #c4c5c8; --ink3: #8d9089;
+  --lime: #a2e743; --green: #61d739; --yellow: #fdfd4f; --bad: #ff6b5e; color-scheme: dark; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 500 15px/1.5 "Montserrat", -apple-system, sans-serif; overflow-x: clip; }
+.wrap { max-width: 1000px; margin: 0 auto; padding: 28px 20px 60px; }
+header { display: flex; align-items: center; gap: 16px; margin-bottom: 22px; }
+header img { width: 58px; height: auto; flex: none; }
+header h1 { font: 400 30px/1 "Anton", Impact, sans-serif; letter-spacing: .02em; text-transform: uppercase; margin: 0; }
+header h1 span { color: var(--lime); }
+nav.tabs { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+nav.tabs a { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--ink3); text-decoration: none; padding: 5px 10px; border-radius: 99px; border: 1px solid var(--line); }
+nav.tabs a.on { color: #0b1205; background: var(--lime); border-color: var(--lime); }
+nav.tabs a:hover { color: var(--ink); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 20px; margin-bottom: 16px; }
+h2 { font: 400 26px/1.05 "Anton", Impact, sans-serif; text-transform: uppercase; margin: 0 0 6px; letter-spacing: .02em; }
+h3 { font-size: 16px; font-weight: 800; margin: 0; overflow-wrap: anywhere; }
+p { margin: 6px 0; }
+.sub { color: var(--ink3); font-size: 14px; }
+button { font: 700 14px/1 "Montserrat", sans-serif; min-height: 44px; padding: 0 16px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel2); color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+button:hover { border-color: var(--lime); }
+button.pri { background: var(--lime); border-color: var(--lime); color: #0b1205; }
+button.warn { border-color: #5a2a25; color: #ffb3ab; }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.top { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 16px; align-items: end; }
+.stats { display: flex; gap: 28px; flex-wrap: wrap; margin-top: 12px; }
+.stat b { display: block; font: 400 34px/1 "Anton", Impact, sans-serif; color: var(--lime); }
+.stat span { font-size: 13px; color: var(--ink3); }
+.where { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 14px; font-size: 14px; color: var(--ink2); }
+.where code { font: 600 13px "Montserrat", sans-serif; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; overflow-wrap: anywhere; }
+.ep { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); margin-bottom: 10px; }
+.ep.kept { border-color: #4d6b23; }
+.ep.picked { border-color: var(--lime); background: #121a0c; }
+.eph { display: grid; grid-template-columns: 22px 44px minmax(0,1fr) auto; gap: 12px; align-items: center; padding: 12px 14px; }
+.star { width: 44px; height: 44px; border-radius: 50%; padding: 0; justify-content: center; font-size: 20px; color: var(--ink3); }
+.star.on { color: var(--yellow); border-color: #6b6a1f; }
+.meta { font-size: 13px; color: var(--ink3); display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.badge { font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 99px; border: 1px solid currentColor; line-height: 1.4; }
+.b-ai { color: var(--lime); } .b-test { color: #8cc4ff; } .b-miss { color: var(--bad); } .b-keep { color: var(--yellow); } .b-now { color: var(--green); }
+.links { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 14px 12px 104px; }
+.links button, .links a.lb { min-height: 38px; padding: 0 12px; font-size: 13px; }
+a.lb { font: 700 13px/1 "Montserrat", sans-serif; border-radius: 99px; border: 1px solid var(--line); background: var(--panel2); color: var(--ink); text-decoration: none; display: inline-flex; align-items: center; }
+a.lb:hover { border-color: var(--lime); }
+.tree { margin: 0 14px 14px 104px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 14px; }
+.tree div { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; padding: 4px 0; color: var(--ink2); }
+.tree div.f { padding-left: 18px; }
+.tree div.d { color: var(--ink); font-weight: 700; }
+.tree small { color: var(--ink3); white-space: nowrap; }
+.tree .opt { color: var(--ink3); }
+.toggle { background: none; border: 0; color: var(--lime); min-height: 30px; padding: 0; font-size: 13px; }
+.bulk { position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 8px 12px; margin-bottom: 14px; }
+.bulk.on { border-color: var(--lime); background: #10180a; }
+.bulk button { min-height: 40px; padding: 0 13px; font-size: 13px; }
+.all { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--ink2); margin-right: 6px; min-height: 40px; }
+.all b { color: var(--lime); }
+.pick { width: 22px; height: 22px; accent-color: var(--lime); margin: 0; cursor: pointer; flex: none; }
+.gh { display: flex; align-items: center; gap: 10px; padding-left: 12px; }
+.fold { background: none; border: 0; padding: 0 6px; gap: 10px; flex: 1; justify-content: flex-start; min-height: 44px; }
+.fold:hover { border: 0; }
+.fold .car { color: var(--lime); width: 14px; }
+.yh { border-bottom: 2px solid var(--line); margin: 18px 0 8px; }
+.yh b { font: 400 26px/1 "Anton", Impact, sans-serif; letter-spacing: .02em; }
+.mh { margin: 10px 0 8px; }
+.mh b { font-size: 17px; font-weight: 800; }
+.mo { padding-left: 16px; }
+.scrim { position: fixed; inset: 0; background: rgba(0,0,0,.7); display: grid; place-items: center; padding: 16px; z-index: 20; }
+.dlg { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 22px; width: min(620px, 100%); max-height: 88vh; overflow: auto; }
+.chk { display: grid; grid-template-columns: 28px minmax(0,1fr) auto; gap: 10px; align-items: start; padding: 9px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.chk input { width: 22px; height: 22px; accent-color: var(--lime); margin: 1px 0 0; }
+.chk small { display: block; color: var(--ink3); font-size: 13px; }
+.chk .sz { color: var(--ink2); font-weight: 700; white-space: nowrap; }
+.grp { margin-top: 14px; font-weight: 800; color: var(--lime); font-size: 14px; overflow-wrap: anywhere; }
+.total { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.total b { font: 400 28px/1 "Anton", Impact, sans-serif; color: var(--yellow); }
+.toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: #1d2416; border: 1px solid #4d6b23; color: var(--ink); padding: 12px 16px; border-radius: 12px; display: flex; gap: 14px; align-items: center; z-index: 30; max-width: calc(100% - 32px); font-size: 14px; }
+.toast.bad { background: #1d0e0c; border-color: #5a2a25; }
+.toast button { min-height: 34px; }
+.empty { text-align: center; padding: 40px 20px; color: var(--ink3); }
+@media (max-width: 640px) { .links, .tree { margin-left: 14px; padding-left: 0; } .links { padding-left: 14px; } .top { grid-template-columns: 1fr; } .eph { grid-template-columns: 22px 44px minmax(0,1fr); } .eph > .size { grid-column: 3; } .mo { padding-left: 0; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img src="/logo.png" alt="The Green Effect podcast logo">
+    <div>
+      <h1><span>Green Effect</span> Studio</h1>
+      <nav class="tabs"><a href="/">Progress</a><a href="/episodes" class="on">Episodes</a><a href="/lab">Sound lab</a></nav>
+    </div>
+  </header>
+  <main id="main"><div class="empty"><b>Loading…</b></div></main>
+</div>
+<div id="layer"></div>
+<div id="toasts"></div>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const gb = b => { const mb = b / 1e6; return mb >= 1000 ? (mb / 1000).toFixed(1) + " GB" : mb < 1 ? "under 1 MB" : Math.round(mb) + " MB"; };
+const mmss = t => { t = Math.round(t || 0); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0"); };
+const PARTS = {
+  rec: ["Recording", "Your original recording"],
+  cap: ["Full Episode (captions)", ""],
+  raw: ["Full Episode (no captions)", ""],
+  mp3: ["Podcast Audio (MP3)", ""],
+  srt: ["Captions (SRT)", ""],
+  notes: ["Show Notes", ""],
+  shorts: ["Shorts", "The shorts and their transcripts"],
+  test: ["Sound test", "Sound test clips"],
+  lab: ["Sound lab", "The one-minute tracks for the Sound lab"],
+  work: ["Working files", "Saved steps that make re-runs fast. Safe to delete"],
+};
+const ORDER = Object.keys(PARTS);
+const LEFTOVERS = ["test", "lab", "work"];
+const delIntro = list => list.some(e => e.parts && e.parts.rec && e.parts.rec.cloud)
+  ? "Untick anything you want to keep. A recording in WorkDrive or iCloud isn't ticked, so it stays unless you tick it."
+  : "Everything is ticked, including the recording, so the whole episode goes. Untick anything you want to keep.";
+
+let DATA = null, EP = [];
+let state = { open: {}, picked: new Set(), shut: {} };
+try { const s = JSON.parse(localStorage.getItem("ges-episodes") || "{}"); if (s.shut) state.shut = s.shut; } catch (_) {}
+const remember = () => { try { localStorage.setItem("ges-episodes", JSON.stringify({ shut: state.shut })); } catch (_) {} };
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-GES": "1" }, body: JSON.stringify(body || {}) });
+  let d = {}; try { d = await r.json(); } catch (_) {}
+  if (!r.ok) throw new Error(d.error || "Something went wrong.");
+  return d;
+}
+let toastTimer = null;
+function toast(text, undo, bad) {
+  clearTimeout(toastTimer);
+  $("#toasts").innerHTML = `<div class="toast${bad ? " bad" : ""}" role="status"><span>${esc(text)}</span>${undo ? '<button id="undo">Undo</button>' : ""}</div>`;
+  if (undo) $("#undo").onclick = async () => { $("#toasts").innerHTML = ""; await undo(); };
+  toastTimer = setTimeout(() => { $("#toasts").innerHTML = ""; }, undo ? 10000 : 6000);
+}
+const fail = e => toast(e.message || String(e), null, true);
+
+async function load() {
+  try {
+    const r = await fetch("/api/library", { cache: "no-store" });
+    DATA = await r.json();
+    EP = DATA.episodes.map(e => ({ ...e, d: new Date((e.date || 0) * 1000) }));
+    const ids = new Set(EP.map(e => e.id));
+    [...state.picked].forEach(id => ids.has(id) || state.picked.delete(id));
+    render();
+    if (DATA.trash_errors && DATA.trash_errors.length)
+      toast(`Your Mac didn't let the app move ${DATA.trash_errors.join(", ")} to the Trash. It's still there.`, null, true);
+  } catch (e) {
+    $("#main").innerHTML = '<div class="card empty"><b>The app isn\'t running.</b><p>Open Green Effect Studio and choose Show progress.</p></div>';
+  }
+}
+
+// ───────── list ─────────
+const today = new Date();
+const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+const when = d => sameDay(d, today) ? "Today, " + d.toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" })
+  : d.toLocaleDateString("en-CA", { weekday: "short", month: "short", day: "numeric" }) + ", " + d.toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" });
+const monthName = (y, m) => new Date(y, m, 1).toLocaleDateString("en-CA", { month: "long" });
+function groups() {
+  const ys = [];
+  EP.forEach(e => {
+    const y = e.d.getFullYear(), m = e.d.getMonth();
+    let Y = ys.find(g => g.y === y); if (!Y) ys.push(Y = { y, months: [] });
+    let M = Y.months.find(g => g.m === m); if (!M) Y.months.push(M = { m, eps: [] });
+    M.eps.push(e);
+  });
+  return ys;
+}
+const sum = eps => eps.reduce((a, e) => a + (e.size || 0), 0);
+const boxState = eps => { const n = eps.filter(e => state.picked.has(e.id)).length; return n === 0 ? "" : n === eps.length ? "checked" : "mixed"; };
+const box = (id, st, label) => `<input type="checkbox" class="pick" id="${esc(id)}" aria-label="${esc(label)}" ${st === "checked" ? "checked" : ""} data-mixed="${st === "mixed"}">`;
+
+function render() {
+  if (!DATA) return;
+  const clean = cleanupItems().reduce((a, i) => a + (i.on ? i.bytes : 0), 0);
+  const P = EP.filter(e => state.picked.has(e.id));
+  $("#main").innerHTML = `
+  <section class="card top">
+    <div>
+      <h2>Your episodes</h2>
+      <p class="sub">Every recording you've dropped on the app, by year and month. One folder per episode, with the recording inside.</p>
+      <div class="stats">
+        <div class="stat"><b>${EP.filter(e => e.kind === "episode").length}</b><span>episodes</span></div>
+        <div class="stat"><b>${EP.filter(e => e.kind === "test").length}</b><span>tests and previews</span></div>
+        <div class="stat"><b>${gb(sum(EP))}</b><span>on your Mac</span></div>
+      </div>
+      <div class="where">New episodes go to <code>${esc(DATA.folder_label)}</code><button class="toggle" data-act="where">Change…</button></div>
+    </div>
+    <div class="row"><button class="pri" data-act="clean">Clean up…${clean ? " (" + gb(clean) + ")" : ""}</button></div>
+  </section>
+  ${EP.length ? `<div class="bulk${P.length ? " on" : ""}" role="toolbar" aria-label="Selected episodes">
+    <label class="all">${box("pick-all", boxState(EP), "Select all")}<span>${P.length ? `<b>${P.length}</b> selected · ${gb(sum(P))}` : "Select"}</span></label>
+    ${P.length ? `<button data-act="b-keep">Keep</button><button data-act="b-unkeep">Don't keep</button>
+      <button data-act="b-left">Remove leftovers</button><button data-act="b-remake">Remake with my sound</button>
+      <button class="warn" data-act="b-del">Delete…</button><button class="toggle" data-act="b-none">Clear</button>`
+      : `<span class="sub">Tick episodes to delete, keep or remake several at once.</span>`}
+  </div>` : ""}
+  ${groups().map((Y, yi) => {
+    const yEps = Y.months.flatMap(M => M.eps), yShut = state.shut[Y.y] ?? yi > 0;   // older years start folded
+    return `<section class="yr">
+      <div class="gh yh">${box("py" + Y.y, boxState(yEps), "Select all of " + Y.y)}
+        <button class="fold" data-act="fold" data-k="${Y.y}" aria-expanded="${!yShut}"><span class="car">${yShut ? "▸" : "▾"}</span><b>${Y.y}</b><span class="sub">${yEps.length} recording${yEps.length === 1 ? "" : "s"} · ${gb(sum(yEps))}</span></button></div>
+      ${yShut ? "" : Y.months.map(M => { const k = Y.y + "-" + M.m, mShut = state.shut[k];
+        return `<div class="mo">
+          <div class="gh mh">${box("pm" + k, boxState(M.eps), "Select all of " + monthName(Y.y, M.m))}
+            <button class="fold" data-act="fold" data-k="${k}" aria-expanded="${!mShut}"><span class="car">${mShut ? "▸" : "▾"}</span><b>${monthName(Y.y, M.m)}</b><span class="sub">${M.eps.length} · ${gb(sum(M.eps))}</span></button></div>
+          ${mShut ? "" : M.eps.map(epRow).join("")}
+        </div>`; }).join("")}
+    </section>`; }).join("") || '<div class="card empty"><b>Nothing here yet.</b><p>Drop a recording on the app and it shows up here.</p></div>'}`;
+  document.querySelectorAll('.pick[data-mixed="true"]').forEach(el => el.indeterminate = true);
+}
+function epRow(e) {
+  const open = state.open[e.id], has = k => !!(e.parts || {})[k];
+  const badges = [e.making ? '<span class="badge b-now">Being made now</span>' : "",
+    e.kept ? '<span class="badge b-keep">Kept</span>' : "", e.kind === "test" ? `<span class="badge b-test">${e.preview ? "Preview" : "Test"}</span>` : "",
+    e.ai ? '<span class="badge b-ai">AI sound</span>' : "", e.missing ? '<span class="badge b-miss">Folder not found</span>' : ""].join("");
+  const L = (k, label) => has(k) ? `<button data-act="open" data-id="${e.id}" data-k="${k}">${label}</button>` : "";
+  const links = e.missing
+    ? `<button data-act="locate" data-id="${e.id}">Locate…</button><button data-act="forget" data-id="${e.id}">Remove from list</button>`
+    : [`<button data-act="open" data-id="${e.id}" data-k="folder">Open folder</button>`,
+       has("cap") ? L("cap", "Full episode") : L("raw", "Full episode"), L("mp3", "MP3"), L("notes", "Show notes"),
+       has("shorts") ? `<button data-act="open" data-id="${e.id}" data-k="shorts">Shorts${e.shorts ? " (" + e.shorts + ")" : ""}</button>` : "",
+       e.workdrive ? `<button data-act="open" data-id="${e.id}" data-k="wd">WorkDrive</button>` : "",
+       L("test", "Sound test"),
+       e.run ? `<a class="lb" href="/lab?id=${encodeURIComponent(e.run)}">Sound lab</a>` : "",
+       L("rec", "Recording"),
+       e.making ? "" : `<button class="warn" data-act="del" data-id="${e.id}">Delete…</button>`].join("");
+  const tree = open && !e.missing ? `<div class="tree">
+      <div class="d"><span>Folder: ${esc(e.label || e.folder)}</span><small>${gb(e.size)}</small></div>
+      ${ORDER.filter(has).map(k => `<div class="f"><span>${esc(PARTS[k][0])}${k === "rec" && e.parts.rec.outside ? ' <span class="opt">· stays in its own place (another drive or a synced folder)</span>' : PARTS[k][1] && k !== "rec" ? ` <span class="opt">· ${esc(PARTS[k][1])}</span>` : ""}</span><small>${gb(e.parts[k].size)}</small></div>`).join("")}
+    </div>` : "";
+  return `<article class="ep${e.kept ? " kept" : ""}${state.picked.has(e.id) ? " picked" : ""}">
+    <div class="eph">
+      ${box("p-" + e.id, state.picked.has(e.id) ? "checked" : "", "Select " + e.name)}
+      <button class="star${e.kept ? " on" : ""}" data-act="star" data-id="${e.id}" aria-pressed="${!!e.kept}" ${e.missing ? "disabled" : ""} aria-label="${e.kept ? "Kept: Clean up skips it" : "Keep this one"}" title="${e.kept ? "Kept: Clean up skips it" : "Keep this one"}">${e.kept ? "★" : "☆"}</button>
+      <div><h3>${esc(e.name)}</h3><div class="meta"><span>${esc(when(e.d))}</span>${e.duration ? `<span>${mmss(e.duration)}</span>` : ""}${e.shorts ? `<span>${e.shorts} short${e.shorts === 1 ? "" : "s"}</span>` : ""}${badges}</div>
+      ${e.missing ? "" : `<button class="toggle" data-act="tree" data-id="${e.id}">${open ? "Hide what's inside" : "What's inside"}</button>`}</div>
+      <div class="size sub">${e.missing ? "" : gb(e.size)}</div>
+    </div>
+    <div class="links">${links}</div>${tree}
+  </article>`;
+}
+
+// ───────── clean up + delete ─────────
+// Clean up: everything in recordings you haven't starred (or only the picked ones). Whole tests go; episodes lose leftovers only.
+function cleanupItems(only) {
+  const out = [], pool = EP.filter(e => !e.making && (only ? only.includes(e) : !e.kept));
+  pool.filter(e => !e.missing).forEach(e => {
+    if (e.kind === "test" && !only) out.push({ e, k: "all", label: e.name, bytes: e.size - (e.parts.rec && e.parts.rec.cloud ? e.parts.rec.size : 0), on: true,
+      note: !e.parts.rec ? "The whole test folder" : e.parts.rec.cloud ? "The whole test folder. Its recording stays in the shared folder" : "The whole test folder, including its recording" });
+    else LEFTOVERS.filter(k => e.parts[k]).forEach(k => out.push({ e, k, label: PARTS[k][0], note: PARTS[k][1], bytes: e.parts[k].size, on: true }));
+  });
+  pool.filter(e => e.missing).forEach(e => out.push({ e, k: "forget", label: "Remove from the list", note: "Its folder was moved or deleted. Nothing to delete on the Mac", bytes: 0, on: true }));
+  return out;
+}
+function deleteItems(list) {
+  return list.filter(e => !e.making).flatMap(e => e.missing ? [{ e, k: "forget", label: "Remove from the list", note: "Its folder was already moved or deleted", bytes: 0, on: true }]
+    : e.parts.rec && e.parts.rec.cloud ? [   // the recording sits in WorkDrive/iCloud: the folder and the recording are separate choices
+      { e, k: "all", label: "The episode folder", note: "Everything the app made for it", bytes: e.size - e.parts.rec.size, on: true },
+      { e, k: "rec", label: "Recording", note: "Your original recording, in a shared or synced folder (WorkDrive, iCloud). Not ticked, so it stays", bytes: e.parts.rec.size, on: false }]
+    : ORDER.filter(k => e.parts[k]).map(k => ({ e, k, label: PARTS[k][0],
+      note: k !== "rec" ? PARTS[k][1] : e.parts.rec.outside ? "Your original recording, in its own place. Ticked = it goes too" : "Your original recording. Ticked = it goes too",
+      bytes: e.parts[k].size, on: true })));
+}
+function dialog(title, intro, items, showKept, pool) {
+  const kept = EP.filter(e => e.kept);
+  const making = (pool || EP).filter(e => e.making);
+  $("#layer").innerHTML = `<div class="scrim" id="scrim"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dt">
+    <h2 id="dt">${esc(title)}</h2><p class="sub">${intro}</p>
+    ${kept.length && showKept ? `<p class="sub">Skipped because you starred them: <b style="color:var(--yellow)">${kept.map(e => esc(e.name)).join(", ")}</b></p>` : ""}
+    ${making.length ? `<p class="sub">Skipped because it's being made right now: <b>${making.map(e => esc(e.name)).join(", ")}</b></p>` : ""}
+    ${items.length ? "" : '<p><b>Nothing to remove here.</b></p>'}
+    <div>${items.map((i, n) => `${n === 0 || items[n - 1].e !== i.e ? `<div class="grp">${esc(i.e.name)}</div>` : ""}
+      <label class="chk"><input type="checkbox" id="c${n}" ${i.on ? "checked" : ""}><span>${esc(i.label)}${i.note ? `<small>${esc(i.note)}</small>` : ""}</span><span class="sz">${i.bytes ? gb(i.bytes) : ""}</span></label>`).join("")}</div>
+    <div class="total"><span>Frees <b id="free"></b></span><div class="row"><button id="cancel">Cancel</button><button class="pri" id="go">Move to Trash</button></div></div>
+    <p class="sub">Everything goes to your Mac's Trash, so you can still get it back until you empty it.</p>
+  </div></div>`;
+  const tally = () => { items.forEach((i, n) => i.on = $("#c" + n).checked); $("#free").textContent = gb(items.reduce((a, i) => a + (i.on ? i.bytes : 0), 0)); $("#go").disabled = !items.some(i => i.on); };
+  items.forEach((_, n) => $("#c" + n).onchange = tally); tally();
+  const close = () => $("#layer").innerHTML = "";
+  $("#cancel").onclick = close;
+  $("#scrim").onclick = ev => { if (ev.target.id === "scrim") close(); };
+  addEventListener("keydown", function onEsc(ev) { if (ev.key === "Escape") { close(); removeEventListener("keydown", onEsc); } });
+  $("#go").onclick = async () => { const picked = items.filter(i => i.on); close(); await remove(picked); };
+  $("#cancel").focus();
+}
+async function remove(picked) {
+  try {
+    const d = await post("/api/library/trash", { items: picked.map(i => ({ id: i.e.id, k: i.k })) });
+    picked.forEach(i => { if (i.k === "all" || i.k === "forget") state.picked.delete(i.e.id); });
+    await load();
+    const freed = d.bytes ? `Moving ${gb(d.bytes)} to the Trash.` : "Removed from the list.";
+    toast(freed, async () => { try { await post("/api/library/undo", { token: d.token }); toast("Put back."); } catch (e) { fail(e); } await load(); });
+    setTimeout(load, (d.grace + 2) * 1000);
+  } catch (e) { fail(e); }
+}
+
+// ───────── clicks ─────────
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-act]"); if (!b) return;
+  const act = b.dataset.act, e = EP.find(x => x.id === b.dataset.id);
+  const P = EP.filter(x => state.picked.has(x.id)), n = P.length, names = n === 1 ? P[0].name : n + " episodes";
+  try {
+    if (act === "star") { await post("/api/library/keep", { ids: [e.id], kept: !e.kept }); await load();
+      toast(!e.kept ? `Kept ${e.name}: Clean up will skip it.` : `${e.name} is no longer kept.`); }
+    else if (act === "tree") { state.open[e.id] = !state.open[e.id]; render(); }
+    else if (act === "fold") { state.shut[b.dataset.k] = b.getAttribute("aria-expanded") === "true"; remember(); render(); }
+    else if (act === "clean") dialog("Clean up", "Old tests and leftover files from recordings you haven't starred. Your finished episodes, MP3s and shorts stay unless you delete them yourself.", cleanupItems(), true);
+    else if (act === "del") dialog(`Delete ${e.name}`, delIntro([e]), deleteItems([e]), false, [e]);
+    else if (act === "open") await post("/api/library/open", { id: e.id, k: b.dataset.k });
+    else if (act === "locate") { const d = await post("/api/library/locate", { id: e.id }); if (d.ok) { await load(); toast(`Found ${e.name}.`); } }
+    else if (act === "forget") { await post("/api/library/forget", { id: e.id }); state.picked.delete(e.id); await load(); toast(`Removed ${e.name} from the list. Nothing was deleted.`); }
+    else if (act === "where") { const d = await post("/api/library/where", {}); if (d.ok) { await load(); toast("New episodes will go there. The ones you have stay where they are."); } }
+    else if (act === "b-none") { state.picked.clear(); render(); }
+    else if (act === "b-keep" || act === "b-unkeep") { const was = P.filter(x => !x.missing);
+      await post("/api/library/keep", { ids: was.map(x => x.id), kept: act === "b-keep" }); await load();
+      toast(act === "b-keep" ? `Kept ${names}: Clean up will skip ${n === 1 ? "it" : "them"}.` : `${names}: no longer kept.`); }
+    else if (act === "b-left") dialog(`Remove leftovers from ${names}`, "Sound tests, Sound lab tracks and working files. The episode, MP3, captions, show notes and shorts stay.", cleanupItems(P), false, P);
+    else if (act === "b-del") dialog(n === 1 ? `Delete ${P[0].name}` : `Delete ${n} episodes`, delIntro(P), deleteItems(P), false, P);
+    else if (act === "b-remake") {
+      const ok = P.filter(x => !x.missing && x.parts.rec);
+      if (!ok.length) return toast("The recordings for these aren't there any more.", null, true);
+      if (!confirm(`Remake ${ok.length === 1 ? ok[0].name : ok.length + " episodes"} with your current sound?\n\nEverything is made again, one after the other. The transcript and shorts picks are reused. The new shorts are copied to WorkDrive again.`)) return;
+      await post("/api/library/remake", { ids: ok.map(x => x.id) });
+      state.picked.clear(); render();
+      toast(`Started. The Progress tab shows each one.`);
+    }
+  } catch (err) { fail(err); }
+});
+document.addEventListener("change", ev => {
+  const t = ev.target; if (!t.classList || !t.classList.contains("pick")) return;
+  const on = t.checked;
+  let set = [];
+  if (t.id === "pick-all") set = EP;
+  else if (t.id.startsWith("py")) set = EP.filter(e => String(e.d.getFullYear()) === t.id.slice(2));
+  else if (t.id.startsWith("pm")) { const [y, m] = t.id.slice(2).split("-").map(Number); set = EP.filter(e => e.d.getFullYear() === y && e.d.getMonth() === m); }
+  else set = EP.filter(e => "p-" + e.id === t.id);
+  set.forEach(e => on ? state.picked.add(e.id) : state.picked.delete(e.id));
+  const id = t.id; render(); const el = document.getElementById(id); el && el.focus();
+});
+// Refresh now and then (a new episode finishing), but never while a dialog is open.
+setInterval(() => { if (!document.hidden && !$("#layer").innerHTML) load(); }, 20000);
+addEventListener("focus", () => { if (!$("#layer").innerHTML) load(); });
+window.__lib = () => EP;
+load();
+}
+</script>
+</body>
+</html>

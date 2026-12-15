@@ -96,5 +96,9 @@
     "workdrive_folder": "",
     "folder_name": "Videos To Be Posted - Shared With Amanda",
     "subfolder": "Green Effect - Shorts to review"
+  },
+  "library": {
+    "folder": "~/Movies/Green Effect Episodes",
+    "move_recording": true
   }
 }

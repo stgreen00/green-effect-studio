@@ -23,7 +23,14 @@ Drop in a podcast recording and get back a finished episode, captions, podcast a
 3. A **progress window** opens in your browser: percent done, time left, and each step as it happens. Keep your Mac open and plugged in; it won't go to sleep while working.
    - To bring it back later, double-click **Green Effect Studio** and choose **Show progress**.
    - If something goes wrong, it shows what happened and a **Try again** button.
-4. When it's done (about 5–10 minutes), a folder named **`<video name> - Studio`** opens next to your video.
+4. When it's done (about 5–10 minutes), the episode's folder opens. Each episode gets **one folder** in **Movies › Green Effect Episodes**, and your recording is moved inside it.
+
+**Episodes tab** (in the progress window): every recording you've dropped, by year and month.
+- Open the folder, full episode, MP3, show notes, shorts or WorkDrive copy with one click.
+- **★ Keep** the ones that matter. **Clean up…** moves old tests and leftover files (sound tests, Sound lab tracks, working files) from the others to the Trash.
+- Tick several to keep, clean, remake with your sound, or delete them at once.
+- Everything goes to your Mac's **Trash**, never deleted for good. **Undo** works for a few seconds.
+- Recordings on another drive or in WorkDrive/iCloud stay where they are; the episode links to them.
 
 The first time, macOS may ask to allow notifications or file access. Click **Allow**.
 
@@ -45,6 +52,7 @@ The first time, macOS may ask to allow notifications or file access. Click **All
 ## Updates
 - **Updates install themselves.** Each time you drop a video, the app checks GitHub for a newer version, installs it and then runs your episode. When that happens you'll see a notification saying "Updated to version …".
 - **What stays untouched:** your settings (`config.json`), your Claude sign-in, your logs and your videos.
+- **1.9:** the first video after this update moves your older `<video name> - Studio` folders (and their recordings) into Movies › Green Effect Episodes.
 - **If you're offline:** it skips the check and uses the version you have.
 - **Code:** https://github.com/stgreen00/green-effect-studio
 

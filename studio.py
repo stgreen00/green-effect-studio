@@ -19,6 +19,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import library
+
 APP = Path(__file__).resolve().parent
 ASSETS = APP / "assets"
 FONTS = ASSETS / "fonts"
@@ -1419,7 +1421,17 @@ def main() -> None:
     if not src.exists():
         raise SystemExit(f"Can't find {src}")
     stem = src.stem
-    out = (args.out or src.parent / f"{stem} - Studio").expanduser().resolve()
+    if args.out:
+        out = args.out.expanduser().resolve()
+    else:
+        # 1.9: one folder per episode in the library, with the recording moved inside
+        try:
+            library.migrate(cfg, log)
+        except Exception as e:  # noqa: BLE001  tidying old episodes must never stop a new one
+            log(f"Couldn't move older episodes into the library ({e}).")
+        src, out = library.adopt(src, cfg, log)
+        out = out.resolve()
+        STATUS.set(video=str(src), name=src.name, out=str(out))
     work = out / ".work"
     work.mkdir(parents=True, exist_ok=True)
     fonts_link = work / "fonts"
@@ -1429,6 +1441,9 @@ def main() -> None:
     info = probe(src)
     limit = args.preview
     duration = min(info["duration"], limit) if limit else info["duration"]
+    if not args.out:
+        library.write_meta(out, name=stem, video=str(src), recorded=library.recorded(src),
+                           duration=round(info["duration"], 1), preview=limit or 0)
     log(f"{src.name}: {info['width']}x{info['height']}, {duration / 60:.1f} min")
     if info["height"] < 2000 and not (args.episode_only or args.sound_test or args.sound_lab or args.save_sound or args.sound_lab_ai):
         log("Tip: record in 4K if you can — shorts are cropped from the middle and stay sharper.")
@@ -1453,6 +1468,8 @@ def main() -> None:
         log(f"Sound test ready in {(time.time() - t0) / 60:.1f} min:\n    {tdir}")
         STATUS.set(state="done", finished=time.time(), progress=1.0, detail="", soundtest=str(tdir),
                    choices=[l[4:] for l, _, _ in SOUND_TEST])
+        if not args.out:
+            library.write_meta(out, soundtest=time.time())
         if IS_MAC:
             subprocess.run(["open", str(tdir)])
         return
@@ -1512,6 +1529,9 @@ def main() -> None:
     log(f"Done in {(time.time() - t0) / 60:.1f} min. Everything is in:\n    {out}")
     STATUS.set(state="done", finished=time.time(), progress=1.0, detail="",
                shorts=len(done_shorts), workdrive=str(delivered or ""))
+    if not args.out:
+        library.write_meta(out, finished=time.time(), shorts=len(done_shorts),
+                           workdrive=str(delivered or ""))
     for p in made:
         print(f"      • {p.name}")
     if IS_MAC:
