@@ -32,6 +32,13 @@ Drop in a podcast recording and get back a finished episode, captions, podcast a
 - Everything goes to your Mac's **Trash**, never deleted for good. **Undo** works for a few seconds.
 - Recordings on another drive or in WorkDrive/iCloud stay where they are; the episode links to them.
 
+**Trim shorts tab:** cut words out of a short, or make it start later or end sooner.
+- Click a word, then another, to select everything between them (or drag across). Press **Cut selected** or the Delete key.
+- Filler words like "um" are underlined. **Start at / End after** trim the ends.
+- **Play with cuts** plays the short as it will be saved. **Undo**, **Put back** and **Undo all cuts** fix mistakes.
+- **Save this short** makes the new version in under a minute. It updates the short's transcript and show notes length, and the WorkDrive copy.
+- The original is always kept: **Undo all cuts**, then **Save**, brings it back. **Remake** keeps your cuts when a short's words haven't changed.
+
 The first time, macOS may ask to allow notifications or file access. Click **Allow**.
 
 **AI cleanup** (like Riverside's Magic Audio) removes background noise and room echo. It's on by default and runs on your Mac.

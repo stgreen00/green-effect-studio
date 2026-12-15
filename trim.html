@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trim shorts · Green Effect Studio</title>
+<link rel="icon" href="/logo.png">
+<style>
+@font-face { font-family: "Anton"; src: url(/fonts/Anton-Regular.ttf); }
+@font-face { font-family: "Montserrat"; src: url(/fonts/Montserrat-SemiBold.ttf); font-weight: 400 600; }
+@font-face { font-family: "Montserrat"; src: url(/fonts/Montserrat-ExtraBold.ttf); font-weight: 700 800; }
+:root { --bg: #000; --panel: #0f110d; --panel2: #171a14; --line: #2a2f24; --ink: #fff; --ink2: #c4c5c8; --ink3: #8d9089;
+  --lime: #a2e743; --green: #61d739; --yellow: #fdfd4f; --bad: #ff6b5e; --cut: #2b1512; color-scheme: dark; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 500 15px/1.5 "Montserrat", -apple-system, sans-serif; overflow-x: clip; }
+.wrap { max-width: 1000px; margin: 0 auto; padding: 28px 20px 60px; }
+header { display: flex; align-items: center; gap: 16px; margin-bottom: 22px; }
+header img { width: 58px; height: auto; flex: none; }
+header h1 { font: 400 30px/1 "Anton", Impact, sans-serif; letter-spacing: .02em; text-transform: uppercase; margin: 0; }
+header h1 span { color: var(--lime); }
+nav.tabs { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+nav.tabs a { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--ink3); text-decoration: none; padding: 5px 10px; border-radius: 99px; border: 1px solid var(--line); }
+nav.tabs a.on { color: #0b1205; background: var(--lime); border-color: var(--lime); }
+nav.tabs a:hover { color: var(--ink); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 20px; margin-bottom: 16px; }
+h2 { font: 400 26px/1.05 "Anton", Impact, sans-serif; text-transform: uppercase; margin: 0 0 6px; letter-spacing: .02em; }
+h3 { font-size: 17px; font-weight: 800; margin: 0 0 4px; overflow-wrap: anywhere; }
+p { margin: 6px 0; }
+.sub { color: var(--ink3); font-size: 14px; }
+button, a.lb { font: 700 14px/1 "Montserrat", sans-serif; min-height: 44px; padding: 0 16px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel2); color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+button:hover, a.lb:hover { border-color: var(--lime); }
+button.pri { background: var(--lime); border-color: var(--lime); color: #0b1205; }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible, .w:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+select { font: 700 14px "Montserrat", sans-serif; min-height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); color: var(--ink); max-width: 100%; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.sp { flex: 1 1 280px; }
+.shelf { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px 8px; margin-top: 14px; scroll-snap-type: x mandatory; }
+.sh { flex: none; width: 112px; scroll-snap-align: start; background: none; border: 2px solid transparent; border-radius: 12px; padding: 0; display: block; min-height: 0; text-align: left; color: var(--ink); }
+.sh.on { border-color: var(--lime); }
+.sh:disabled { opacity: .5; }
+.thumb { aspect-ratio: 9/16; border-radius: 10px; overflow: hidden; position: relative; background: #0b0d09; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb i { position: absolute; right: 6px; bottom: 6px; font: 700 11px "Montserrat"; background: rgba(0,0,0,.75); padding: 2px 5px; border-radius: 6px; font-style: normal; }
+.thumb em { position: absolute; left: 6px; top: 6px; font: 800 11px "Montserrat"; background: var(--lime); color: #0b1205; padding: 2px 6px; border-radius: 6px; font-style: normal; }
+.thumb em.un { background: var(--yellow); }
+.sh span { display: block; font-size: 12px; font-weight: 700; line-height: 1.3; padding: 6px 2px 0; color: var(--ink2); overflow-wrap: anywhere; }
+.tg { display: grid; grid-template-columns: minmax(0,1fr) 270px; gap: 20px; }
+.phone { aspect-ratio: 9/16; border-radius: 18px; border: 6px solid #23271e; overflow: hidden; position: relative; background: #0b0d09; }
+.phone video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.phone .pb { position: absolute; left: 10px; right: 10px; bottom: 12px; height: 5px; background: rgba(255,255,255,.25); border-radius: 9px; }
+.phone .pb i { display: block; height: 100%; width: 0; background: var(--lime); border-radius: 9px; }
+.phone .tm { position: absolute; left: 10px; top: 10px; font: 700 13px "Montserrat"; background: rgba(0,0,0,.65); padding: 3px 8px; border-radius: 8px; }
+.now { font-size: 14px; color: var(--ink3); margin-top: 8px; min-height: 22px; text-align: center; overflow-wrap: anywhere; }
+.now b { color: var(--lime); }
+.words { line-height: 2.15; font-size: 17px; user-select: none; -webkit-user-select: none; touch-action: pan-y; margin-top: 10px; }
+.w { padding: 3px 2px; border-radius: 5px; cursor: pointer; }
+.w.fill { text-decoration: underline wavy var(--yellow); text-underline-offset: 4px; }
+.w.sel { background: #3d5a19; color: #fff; }
+.w.cut { text-decoration: line-through; color: #c77; background: var(--cut); }
+.w.cut.sel { background: #6a2a24; }
+.w.gap { opacity: .35; }
+.w.play { outline: 2px solid var(--yellow); }
+.tl { position: relative; height: 34px; margin: 16px 0 6px; border-radius: 8px; background: #3a5a1a; overflow: hidden; cursor: pointer; }
+.tl i { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, #5a2a25 0 6px, #2b1512 6px 12px); }
+.tl b { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--yellow); left: 0; }
+.trim { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 16px; margin-top: 10px; }
+.trim label { font-size: 13px; color: var(--ink3); font-weight: 700; display: block; overflow-wrap: anywhere; }
+.trim input { width: 100%; accent-color: var(--lime); height: 30px; }
+.dur { display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; margin: 10px 0 4px; }
+.dur b { font: 400 30px/1 "Anton", Impact, sans-serif; }
+.dur b.n { color: var(--lime); }
+.msg { font-weight: 700; margin-top: 12px; }
+.msg.ok { color: var(--lime); }
+.msg.bad { color: var(--bad); }
+.help { font-size: 14px; color: var(--ink3); }
+.note { border: 1px solid #6b6a1f; background: #17170a; border-radius: 12px; padding: 10px 14px; margin-top: 12px; font-size: 14px; }
+.empty { text-align: center; padding: 40px 20px; color: var(--ink3); }
+@media (max-width: 760px) { .tg { grid-template-columns: 1fr; } .tg > aside { order: -1; max-width: 240px; margin: 0 auto; width: 100%; } .trim { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img src="/logo.png" alt="The Green Effect podcast logo">
+    <div>
+      <h1><span>Green Effect</span> Studio</h1>
+      <nav class="tabs"><a href="/">Progress</a><a href="/episodes">Episodes</a><a href="/trim" class="on">Trim shorts</a><a href="/lab">Sound lab</a></nav>
+    </div>
+  </header>
+  <main id="main"><div class="empty"><b>Loading your shorts…</b></div></main>
+</div>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const mmss = t => { t = Math.round(t || 0); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); };
+const LEAD = 0.15, TAIL = 0.25, MIN_PIECE = 0.05;   // same as trim.py
+
+let D = null, cur = 0, sel = null, drag = false, play = null;
+const ED = {};   // per short: {cut:Set, a, b, hist:[]}
+
+// Filler words: "um", "uh", "like," and "you know," (only as a pair)
+const filler = (ws, i) => { const w = ws[i].w, n = ws[i + 1] && ws[i + 1].w, p = ws[i - 1] && ws[i - 1].w;
+  return /^(um+|uh+|er|ah),?\.?$/i.test(w) || /^like,$/i.test(w) || (/^you$/i.test(w) && /^know,$/i.test(n || "")) || (/^know,$/i.test(w) && /^you$/i.test(p || "")); };
+
+function ed(s) {
+  if (!ED[s.file]) ED[s.file] = { cut: new Set(s.cut || []), a: s.a || 0, b: s.b ?? s.words.length - 1, hist: [] };
+  return ED[s.file];
+}
+function gone(s, e) { const g = new Set(e.cut); s.words.forEach((w, i) => { if (i < e.a || i > e.b) g.add(i); }); return g; }
+// The same cut math as trim.py keep_ranges()
+function keepRanges(s, g) {
+  const W = s.words, n = W.length, L = s.length, cuts = [];
+  for (let i = 0; i < n; i++) {
+    if (!g.has(i)) continue;
+    const p = i; while (i + 1 < n && g.has(i + 1)) i++; const q = i;
+    const left = p === 0 ? 0 : Math.min((W[p - 1].e + W[p].s) / 2, W[p - 1].e + TAIL);
+    const right = q === n - 1 ? L : Math.max((W[q].e + W[q + 1].s) / 2, W[q + 1].s - LEAD);
+    cuts.push([Math.max(0, left), Math.min(L, right)]);
+  }
+  const keep = []; let at = 0;
+  for (const [l, r] of cuts) { if (l - at >= MIN_PIECE) keep.push([at, l]); at = Math.max(at, r); }
+  if (L - at >= MIN_PIECE) keep.push([at, L]);
+  return keep;
+}
+const total = keep => keep.reduce((t, [a, b]) => t + b - a, 0);
+const sameSet = (x, y) => x.size === y.size && [...x].every(i => y.has(i));
+function dirty(s) {
+  if (!s.ok || !ED[s.file]) return false;
+  const saved = gone(s, { cut: new Set(s.cut || []), a: s.a || 0, b: s.b ?? s.words.length - 1 });
+  return !sameSet(saved, gone(s, ED[s.file]));
+}
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-GES": "1" }, body: JSON.stringify(body || {}) });
+  let d = {}; try { d = await r.json(); } catch (_) {}
+  if (!r.ok || d.error) throw new Error(d.error || "Something went wrong.");
+  return d;
+}
+
+async function load(id) {
+  try {
+    const r = await fetch("/api/shorts" + (id ? "?id=" + encodeURIComponent(id) : ""), { cache: "no-store" });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Couldn't load the shorts.");
+    D = d; window.__trim = D;
+    if (D.id !== new URLSearchParams(location.search).get("id")) history.replaceState(null, "", "/trim?id=" + D.id);
+    const want = new URLSearchParams(location.search).get("n");
+    cur = Math.max(0, D.shorts.findIndex(s => s.ok && (!want || String(s.n) === want)));
+    sel = null; stop(); render();
+  } catch (e) {
+    $("#main").innerHTML = `<section class="card empty"><h2>Trim shorts</h2><p>${esc(e.message)}</p><p><a class="lb" href="/episodes">Go to Episodes</a></p></section>`;
+  }
+}
+
+function render() {
+  if (!D.shorts.length) {
+    $("#main").innerHTML = `<section class="card empty"><h2>Trim shorts</h2><p>${esc(D.name)} has no shorts.</p></section>`; return;
+  }
+  const s = D.shorts[cur];
+  const picker = D.episodes.length > 1 ? `<label class="sub" for="epsel">Episode</label>
+      <select id="epsel">${D.episodes.map(e => `<option value="${e.id}"${e.id === D.id ? " selected" : ""}>${esc(e.name)} (${e.shorts} short${e.shorts === 1 ? "" : "s"})</option>`).join("")}</select>` : "";
+  const shelf = D.shorts.map((x, n) => {
+    const tag = dirty(x) ? '<em class="un">Not saved</em>' : x.edited ? "<em>Trimmed</em>" : "";
+    return `<button class="sh${n === cur ? " on" : ""}" data-act="pick" data-n="${n}" ${x.ok ? "" : "disabled"} title="${x.ok ? "" : "Made by an older version: remake the episode to trim it"}">
+      <div class="thumb"><img alt="" loading="lazy" src="/api/thumb/${D.id}/${String(x.n).padStart(2, "0")}">${tag}<i>${x.ok ? mmss(x.now) : "–"}</i></div>
+      <span>${esc(x.title)}</span></button>`; }).join("");
+  $("#main").innerHTML = `
+  <section class="card">
+    <div class="row"><div class="sp"><h2>Trim shorts</h2>
+      <p class="sub">${esc(D.name)} · pick a short, cut words out or trim the ends, then save. The original is always kept.</p></div>
+      ${picker}</div>
+    ${D.making ? '<p class="note">This episode is being made right now. You can look, but saving waits until it\'s done.</p>' : ""}
+    <div class="shelf">${shelf}</div>
+  </section>
+  ${s.ok ? editor(s) : `<section class="card"><p>This short was made by an older version, so its words can't be lined up. Remake the episode (Episodes tab), then trim it.</p></section>`}`;
+  const es = $("#epsel"); if (es) es.onchange = () => { if (anyDirty() && !confirm("You have cuts that aren't saved. Switch episodes anyway?")) { es.value = D.id; return; } Object.keys(ED).forEach(k => delete ED[k]); load(es.value); };
+  if (s.ok) wire(s);
+}
+
+function editor(s) {
+  const e = ed(s), g = gone(s, e), keep = keepRanges(s, g), L = s.length, after = total(keep);
+  const hatch = []; let at = 0;
+  for (const [a, b] of keep) { if (a > at) hatch.push([at, a]); at = b; }
+  if (at < L) hatch.push([at, L]);
+  const nn = String(s.n).padStart(2, "0");
+  return `<section class="card tg">
+    <div>
+      <h3>${nn} · ${esc(s.title)}</h3>
+      <p class="help">Click a word, then click another to select everything between (or drag across). Then press Cut, or the Delete key. Filler words like “um” are underlined. Click any word to see that moment.</p>
+      <div class="words" id="words">${s.words.map((w, i) => `<span class="w${filler(s.words, i) ? " fill" : ""}${e.cut.has(i) ? " cut" : ""}${(i < e.a || i > e.b) ? " gap" : ""}${sel && i >= Math.min(sel.a, sel.b) && i <= Math.max(sel.a, sel.b) ? " sel" : ""}" data-i="${i}">${esc(w.w)}</span>`).join(" ")}</div>
+      <div class="row" style="margin-top:12px">
+        <button class="pri" data-act="cut" ${sel ? "" : "disabled"}>Cut selected</button>
+        <button data-act="restore" ${sel ? "" : "disabled"}>Put back</button>
+        <button data-act="undo" ${e.hist.length ? "" : "disabled"}>Undo</button>
+        <button data-act="reset" ${g.size ? "" : "disabled"}>Undo all cuts</button>
+      </div>
+      <div class="tl" id="tl" title="Green is kept, striped is cut. Click to jump there.">${hatch.map(([a, b]) => `<i style="left:${100 * a / L}%;width:${100 * (b - a) / L}%"></i>`).join("")}<b id="head"></b></div>
+      <div class="trim">
+        <div><label for="ta">Start at: “${esc(s.words[e.a].w)}”</label><input type="range" id="ta" min="0" max="${s.words.length - 1}" value="${e.a}"></div>
+        <div><label for="tb">End after: “${esc(s.words[e.b].w)}”</label><input type="range" id="tb" min="0" max="${s.words.length - 1}" value="${e.b}"></div>
+      </div>
+      <div class="dur"><span class="sub">Length</span><b>${mmss(L)}</b><span class="sub">→</span><b class="n">${mmss(after)}</b>${g.size ? `<span class="sub">(${Math.round(L - after)} seconds shorter)</span>` : ""}</div>
+      <div class="row" style="margin-top:12px"><button class="pri" data-act="save" id="saveb" ${dirty(s) && !D.making ? "" : "disabled"}>Save this short</button>
+        <span class="help">${dirty(s) ? "Makes the new version in under a minute, updates its transcript and the WorkDrive copy." : s.edited ? "Saved. Undo all cuts, then Save, brings back the original." : "Nothing cut yet."}</span></div>
+      <div id="smsg"></div>
+    </div>
+    <aside>
+      <div class="phone"><video id="vid" playsinline preload="auto" src="/api/short/${D.id}/${nn}"></video><span class="tm" id="tm">0:00 / ${mmss(after)}</span><div class="pb"><i id="pbi"></i></div></div>
+      <div class="row" style="margin-top:10px;justify-content:center"><button class="pri" data-act="play" id="playb">▶ Play with cuts</button></div>
+      <p class="now" id="now">Plays the short as it will be saved: cut words are skipped.</p>
+    </aside>
+  </section>`;
+}
+
+function wire(s) {
+  const e = ed(s), ws = $("#words"), v = $("#vid");
+  ws.onpointerdown = ev => { if (ev.target.dataset.i === undefined) return; const i = +ev.target.dataset.i; drag = true;
+    sel = sel && sel.fresh ? { a: sel.a, b: i } : { a: i, b: i, fresh: true }; paintSel();
+    if (!play && v.readyState >= 1) { v.currentTime = Math.max(0, s.words[i].s); head(s, v.currentTime); } };
+  ws.onpointerover = ev => { if (!drag || !sel || ev.target.dataset.i === undefined) return; sel.b = +ev.target.dataset.i; sel.fresh = false; paintSel(); };
+  const slide = (k, val) => { e.hist.push([new Set(e.cut), e.a, e.b]); if (k === "a") e.a = Math.min(val, e.b); else e.b = Math.max(val, e.a); stop(); sel = null; render(); $("#t" + k).focus(); };
+  $("#ta").onchange = ev => slide("a", +ev.target.value);
+  $("#tb").onchange = ev => slide("b", +ev.target.value);
+  $("#ta").oninput = ev => { $('label[for="ta"]').textContent = `Start at: “${s.words[Math.min(+ev.target.value, e.b)].w}”`; };
+  $("#tb").oninput = ev => { $('label[for="tb"]').textContent = `End after: “${s.words[Math.max(+ev.target.value, e.a)].w}”`; };
+  $("#tl").onclick = ev => { const r = ev.currentTarget.getBoundingClientRect(); const t = s.length * (ev.clientX - r.left) / r.width;
+    if (v.readyState >= 1) { v.currentTime = t; head(s, t); } };
+  v.onended = () => stop();
+}
+document.addEventListener("pointerup", () => drag = false);
+function paintSel() {
+  const lo = Math.min(sel.a, sel.b), hi = Math.max(sel.a, sel.b);
+  document.querySelectorAll(".w").forEach(el => el.classList.toggle("sel", +el.dataset.i >= lo && +el.dataset.i <= hi));
+  document.querySelector('[data-act="cut"]').disabled = false; document.querySelector('[data-act="restore"]').disabled = false;
+}
+function head(s, t) { const h = $("#head"); if (h) h.style.left = (100 * t / s.length) + "%"; }
+function stop() {
+  if (play) { cancelAnimationFrame(play.raf); play = null; }
+  const v = $("#vid"); if (v && !v.paused) v.pause();
+  const b = $("#playb"); if (b) b.textContent = "▶ Play with cuts";
+  document.querySelectorAll(".w.play").forEach(el => el.classList.remove("play"));
+}
+function startPlay() {
+  const s = D.shorts[cur], e = ed(s), keep = keepRanges(s, gone(s, e)), v = $("#vid"), T = total(keep);
+  if (!keep.length) return;
+  v.currentTime = keep[0][0];
+  v.play().catch(() => {});
+  $("#playb").textContent = "❚❚ Pause";
+  const step = () => {
+    const t = v.currentTime;
+    let k = keep.findIndex(([a, b]) => t < b - 0.02);
+    if (k < 0) { stop(); $("#now").textContent = "That's the short as it will be saved."; $("#pbi").style.width = "100%"; return; }
+    if (t < keep[k][0] - 0.02) v.currentTime = keep[k][0];         // in a cut: jump over it
+    const done = keep.slice(0, k).reduce((x, [a, b]) => x + b - a, 0) + Math.max(0, t - keep[k][0]);
+    $("#pbi").style.width = Math.min(100, 100 * done / T) + "%";
+    $("#tm").textContent = mmss(done) + " / " + mmss(T);
+    head(s, t);
+    const wi = s.words.findIndex(w => t >= w.s - 0.05 && t < w.e + 0.05);
+    document.querySelectorAll(".w.play").forEach(el => el.classList.remove("play"));
+    if (wi >= 0) { const el = document.querySelector(`.w[data-i="${wi}"]`); if (el) el.classList.add("play"); $("#now").innerHTML = "Now: <b>" + esc(s.words[wi].w) + "</b>"; }
+    play.raf = requestAnimationFrame(step);
+  };
+  play = { raf: requestAnimationFrame(step) };
+}
+const anyDirty = () => D && D.shorts.some(dirty);
+addEventListener("beforeunload", ev => { if (anyDirty()) { ev.preventDefault(); ev.returnValue = ""; } });
+
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-act]"); if (!b || b.disabled) return;
+  const act = b.dataset.act, s = D.shorts[cur], e = s && s.ok ? ed(s) : null;
+  if (act === "pick") { stop(); sel = null; cur = +b.dataset.n; render(); }
+  else if (act === "cut" || act === "restore") { if (!sel) return; e.hist.push([new Set(e.cut), e.a, e.b]);
+    const lo = Math.min(sel.a, sel.b), hi = Math.max(sel.a, sel.b);
+    if (act === "restore" && lo < e.a) { for (let i = hi + 1; i < e.a; i++) e.cut.add(i); e.a = lo; }      // only the words picked come back
+    if (act === "restore" && hi > e.b) { for (let i = e.b + 1; i < lo; i++) e.cut.add(i); e.b = hi; }
+    for (let i = lo; i <= hi; i++) act === "cut" ? e.cut.add(i) : e.cut.delete(i);
+    if (act === "cut" && gone(s, e).size >= s.words.length) { [e.cut, e.a, e.b] = e.hist.pop(); alert("That would cut every word. Leave at least a few."); }
+    sel = null; stop(); render(); }
+  else if (act === "undo") { const h = e.hist.pop(); if (h) [e.cut, e.a, e.b] = h; sel = null; stop(); render(); }
+  else if (act === "reset") { e.hist.push([new Set(e.cut), e.a, e.b]); e.cut = new Set(); e.a = 0; e.b = s.words.length - 1; sel = null; stop(); render(); }
+  else if (act === "play") { if (play) stop(); else startPlay(); }
+  else if (act === "save") {
+    stop(); b.disabled = true; b.textContent = "Saving…";
+    try {
+      const g = gone(s, e);
+      const r = await post("/api/shorts/save", { id: D.id, file: s.file, cut: [...e.cut].filter(i => i >= e.a && i <= e.b).sort((x, y) => x - y), a: e.a, b: e.b });
+      s.cut = [...g].filter(i => i >= e.a && i <= e.b); s.a = e.a; s.b = e.b; s.edited = r.edited; s.now = r.length; e.hist = [];
+      render();
+      $("#smsg").innerHTML = `<p class="msg ok">${r.edited ? `Saved: ${mmss(r.length)} long.` : "Back to the original."} Its transcript is updated${r.workdrive ? " and WorkDrive has the new version" : ""}.${r.edited ? " The original is kept: Undo all cuts, then Save, brings it back." : ""}</p>`;
+    } catch (err) {
+      b.disabled = false; b.textContent = "Save this short";
+      $("#smsg").innerHTML = `<p class="msg bad">${esc(err.message)}</p>`;
+    }
+  }
+});
+document.addEventListener("keydown", ev => {
+  if (!sel || ev.target.closest("input, select")) return;
+  if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); const c = document.querySelector('[data-act="cut"]'); c && c.click(); }
+  else if (ev.key === "Escape") { sel = null; document.querySelectorAll(".w.sel").forEach(el => el.classList.remove("sel")); }
+});
+window.__keepRanges = (n, cut, a, b) => { const s = D.shorts[n]; return keepRanges(s, gone(s, { cut: new Set(cut), a, b })); };
+
+load(new URLSearchParams(location.search).get("id"));
+}
+</script>
+</body>
+</html>

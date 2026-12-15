@@ -1208,28 +1208,40 @@ def keep_segments(words: list[dict], i: int, j: int, s0: float, s1: float, tight
     return segs
 
 
-def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, clean: Path, work: Path,
-                 outdir: Path, cfg: dict, of: int = 1) -> Path | None:
+def short_timeline(sh: dict, words: list[dict], video_duration: float, cfg: dict) -> dict | None:
+    """Where a short comes from in the episode and its words on the short's own (pause-tightened) timeline.
+    1.10: also used by trim.py to rebuild the words of shorts made before the trimmer existed."""
     s = cfg["shorts"]
     snapped = snap_clip(words, float(sh["start"]), float(sh["end"]))
     if not snapped:
-        log(f"  Short {n}: couldn't line up with the transcript — skipped.")
         return None
     i, j = snapped
     s0 = max(0.0, words[i]["s"] - 0.12)
-    s1 = min(info["duration"], words[j]["e"] + 0.35)
+    s1 = min(video_duration, words[j]["e"] + 0.35)
     if j + 1 < len(words):
         s1 = min(s1, words[j + 1]["s"] - 0.02)
     segs = keep_segments(words, i, j, s0, s1, s.get("tighten_pauses", True), s.get("max_pause_seconds", 0.45))
-
-    # Re-time words onto the tightened timeline.
     clip_words, off = [], 0.0
     for a, b in segs:
         for w in words[i:j + 1]:
             if a - 0.01 <= w["s"] < b:
                 clip_words.append({"w": w["w"], "s": off + w["s"] - a, "e": off + min(w["e"], b) - a})
         off += b - a
-    total = off
+    return {"i": i, "j": j, "s0": s0, "s1": s1, "segs": segs, "words": clip_words, "total": off}
+
+
+def short_name(n: int, sh: dict) -> str:
+    return f"{n:02d} - {safe_name(sh.get('title', 'Short'))}.mp4"
+
+
+def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, clean: Path, work: Path,
+                 outdir: Path, cfg: dict, of: int = 1) -> Path | None:
+    s = cfg["shorts"]
+    tl = short_timeline(sh, words, info["duration"], cfg)
+    if not tl:
+        log(f"  Short {n}: couldn't line up with the transcript — skipped.")
+        return None
+    s0, s1, segs, clip_words, total = tl["s0"], tl["s1"], tl["segs"], tl["words"], tl["total"]
 
     # 9:16 crop, centred on the face.
     W, H = info["width"], info["height"]
@@ -1279,7 +1291,7 @@ def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, cle
     fc = ";".join(parts) + f";{''.join(labels)}concat=n={len(segs)}:v=1:a=1[vc][ac];"
     fc += (f"[vc]{crop},scale={OW}:{OH}:flags=lanczos,setsar=1" + (f",subtitles={ass_name}:fontsdir=fonts" if burn else "") + ","
            f"format=yuv420p[v];[ac]afade=t=in:d=0.04,afade=t=out:st={max(0, total - 0.2):.3f}:d=0.2[a]")
-    name = f"{n:02d} - {safe_name(sh.get('title', 'Short'))}.mp4"
+    name = short_name(n, sh)
     dest = outdir / name
     STATUS.progress((n - 1) / of, f"Short {n} of {of}: {sh.get('title', '')}".strip(": "))
     ff(["-ss", f"{A:.3f}", "-t", f"{D:.3f}", "-i", src, "-ss", f"{A:.3f}", "-t", f"{D:.3f}", "-i", clean,
@@ -1289,6 +1301,8 @@ def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, cle
     sh["_file"], sh["_length"], sh["_from"], sh["_to"] = name, total, s0, s1
     sh["_text"] = " ".join(w["w"] for w in clip_words).strip()
     (outdir / f"{name[:-4]}.txt").write_text(short_text(sh) + "\n")
+    import trim                                    # 1.10: what the Trim shorts tab works from
+    trim.write_state(outdir, name, title=sh.get("title", ""), words=clip_words, length=total, frm=s0, to=s1)
     log(f"  ✓ {name} ({total:.0f}s)")
     return dest
 
@@ -1502,8 +1516,12 @@ def main() -> None:
         STATUS.step(5)
         sdir = out / "Shorts"
         sdir.mkdir(exist_ok=True)
+        import trim
+        trims = trim.keep_edits(sdir)    # 1.10: trims he saved, put back on the new shorts if the words match
         for old in [*sdir.glob("[0-9][0-9] - *.mp4"), *sdir.glob("[0-9][0-9] - *.txt")]:  # clear an earlier run
             old.unlink()
+        for d in (sdir / ".trim", sdir / ".originals"):
+            shutil.rmtree(d, ignore_errors=True)
         picks = sorted(data.get("shorts", []), key=lambda x: -int(x.get("score", 0)))
         picks = [p for p in picks if float(p["start"]) < duration][: shorts_target(cfg, duration)]
         for n, sh in enumerate(picks, 1):
@@ -1512,10 +1530,16 @@ def main() -> None:
         made += [sdir]
 
     delivered = None
+    retrimmed: dict = {}
     STATUS.progress(1.0, "Transcripts, WorkDrive copy and show notes")
     if done_shorts:
         (out / "Shorts" / "All shorts - transcripts.txt").write_text(
             "\n\n----------\n\n".join(short_text(sh) for sh in done_shorts) + "\n")
+        if trims:
+            try:
+                retrimmed = trim.reapply(out, trims, log)
+            except Exception as e:  # noqa: BLE001  the untrimmed shorts are fine
+                log(f"Couldn't put your trims back ({e}). Trim them again in the Trim shorts tab.")
         try:
             delivered = deliver(done_shorts, out / "Shorts", stem, cfg)
         except Exception as e:  # noqa: BLE001
@@ -1524,6 +1548,8 @@ def main() -> None:
     write_notes(notes, stem, data, done_shorts, sentences(words))
     if delivered:
         notes.write_text(f"Shorts and transcripts copied to WorkDrive for review: {delivered}\n\n" + notes.read_text())
+    for name, length in retrimmed.items():
+        trim.refresh_notes(out, name, length, True)
     made.append(notes)
 
     log(f"Done in {(time.time() - t0) / 60:.1f} min. Everything is in:\n    {out}")

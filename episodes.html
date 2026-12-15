@@ -98,7 +98,7 @@ a.lb:hover { border-color: var(--lime); }
     <img src="/logo.png" alt="The Green Effect podcast logo">
     <div>
       <h1><span>Green Effect</span> Studio</h1>
-      <nav class="tabs"><a href="/">Progress</a><a href="/episodes" class="on">Episodes</a><a href="/lab">Sound lab</a></nav>
+      <nav class="tabs"><a href="/">Progress</a><a href="/episodes" class="on">Episodes</a><a href="/trim">Trim shorts</a><a href="/lab">Sound lab</a></nav>
     </div>
   </header>
   <main id="main"><div class="empty"><b>Loading…</b></div></main>
@@ -235,6 +235,7 @@ function epRow(e) {
     : [`<button data-act="open" data-id="${e.id}" data-k="folder">Open folder</button>`,
        has("cap") ? L("cap", "Full episode") : L("raw", "Full episode"), L("mp3", "MP3"), L("notes", "Show notes"),
        has("shorts") ? `<button data-act="open" data-id="${e.id}" data-k="shorts">Shorts${e.shorts ? " (" + e.shorts + ")" : ""}</button>` : "",
+       e.shorts && !e.making ? `<a class="lb" href="/trim?id=${encodeURIComponent(e.id)}">Trim shorts</a>` : "",
        e.workdrive ? `<button data-act="open" data-id="${e.id}" data-k="wd">WorkDrive</button>` : "",
        L("test", "Sound test"),
        e.run ? `<a class="lb" href="/lab?id=${encodeURIComponent(e.run)}">Sound lab</a>` : "",
@@ -335,7 +336,7 @@ document.addEventListener("click", async ev => {
     else if (act === "b-remake") {
       const ok = P.filter(x => !x.missing && x.parts.rec);
       if (!ok.length) return toast("The recordings for these aren't there any more.", null, true);
-      if (!confirm(`Remake ${ok.length === 1 ? ok[0].name : ok.length + " episodes"} with your current sound?\n\nEverything is made again, one after the other. The transcript and shorts picks are reused. The new shorts are copied to WorkDrive again.`)) return;
+      if (!confirm(`Remake ${ok.length === 1 ? ok[0].name : ok.length + " episodes"} with your current sound?\n\nEverything is made again, one after the other. The transcript and shorts picks are reused, and shorts you trimmed keep their cuts. The new shorts are copied to WorkDrive again.`)) return;
       await post("/api/library/remake", { ids: ok.map(x => x.id) });
       state.picked.clear(); render();
       toast(`Started. The Progress tab shows each one.`);

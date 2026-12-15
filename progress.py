@@ -133,13 +133,13 @@ def lab_run(rid: str) -> dict:
     return {}
 
 
-def studio(args: list, timeout: int = 600) -> subprocess.CompletedProcess:
+def studio(args: list, timeout: int = 600, script: str = "studio.py") -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k not in ("GES_STATUS", "GES_IDS", "GES_STUDIO_ARGS")}
     bin_dir = APP / "bin"
     if (bin_dir / "ffmpeg").exists():
         env.setdefault("GES_FFMPEG", str(bin_dir / "ffmpeg"))
         env.setdefault("GES_FFPROBE", str(bin_dir / "ffprobe"))
-    return subprocess.run([sys.executable, str(APP / "studio.py"), *args], env=env, capture_output=True,
+    return subprocess.run([sys.executable, str(APP / script), *args], env=env, capture_output=True,
                           text=True, timeout=timeout)
 
 
@@ -367,6 +367,64 @@ def library_post(path: str, body: dict) -> tuple[dict, int]:
     return {"error": "not found"}, 404
 
 
+# ───────────────────────── trim shorts (1.10) ─────────────────────────
+
+TRIM_LOCK = threading.Lock()
+
+
+def being_made(folder: str) -> bool:
+    for r in runs():
+        if r.get("state") in ("running", "queued") and r.get("out") \
+                and os.path.realpath(r["out"]) == os.path.realpath(folder):
+            return True
+    return False
+
+
+def shorts_data(eid: str) -> tuple[dict, int]:
+    cfg = library.config()
+    eps = [e for e in library.scan(cfg)["episodes"] if not e.get("missing") and e.get("shorts")]
+    eps.sort(key=lambda e: (e.get("date") or 0, e.get("finished") or 0), reverse=True)
+    pick = next((e for e in eps if e["id"] == eid), None) if eid else (eps[0] if eps else None)
+    if not pick:
+        return {"error": "No shorts yet. Drop a video on the app first." if not eid
+                else "That episode isn't there any more.", "episodes": []}, 404
+    with TRIM_LOCK:
+        r = studio(["info", pick["folder"]], timeout=300, script="trim.py")
+    if r.returncode:
+        return {"error": "Couldn't read the shorts.", "log": (r.stdout + r.stderr)[-1500:]}, 500
+    d = json.loads(r.stdout)
+    d.update(id=pick["id"], name=pick["name"], making=being_made(pick["folder"]),
+             episodes=[{"id": e["id"], "name": e["name"], "date": e.get("date"), "shorts": e["shorts"]} for e in eps])
+    return d, 200
+
+
+def short_file(eid: str, n: str) -> Path | None:
+    """The short the trimmer plays: the original (uncut) one when there is one."""
+    e = library.find(eid, library.config())
+    if not e or e.get("missing") or not re.fullmatch(r"\d\d", n):
+        return None
+    sdir = Path(e["folder"]) / "Shorts"
+    for f in sorted(sdir.glob(f"{n} - *.mp4")):
+        orig = sdir / ".originals" / f.name
+        return orig if orig.is_file() else f
+    return None
+
+
+def short_thumb(eid: str, n: str) -> Path | None:
+    """A still from the short for the shelf, made once and kept in Shorts/.trim/."""
+    f = short_file(eid, n)
+    if not f:
+        return None
+    sdir = f.parent.parent if f.parent.name == ".originals" else f.parent
+    jpg = sdir / ".trim" / f"{f.stem}.jpg"
+    if not jpg.exists() or jpg.stat().st_mtime < f.stat().st_mtime:
+        jpg.parent.mkdir(exist_ok=True)
+        ff = APP / "bin" / "ffmpeg"
+        subprocess.run([str(ff) if ff.exists() else "ffmpeg", "-v", "error", "-y", "-ss", "0.8", "-i", str(f),
+                        "-frames:v", "1", "-vf", "scale=216:-2", str(jpg)], capture_output=True, timeout=60)
+    return jpg if jpg.exists() else None
+
+
 def spawn_run(videos: list[str], extra: str = "") -> None:
     env = {k: v for k, v in os.environ.items() if k not in ("GES_STATUS", "GES_UPDATED", "GES_IDS", "GES_STUDIO_ARGS")}
     if extra:
@@ -398,6 +456,44 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, d, code: int = 200) -> None:
         self.send(code, json.dumps(d).encode())
 
+    def send_file(self, f: Path, ctype: str) -> None:
+        """With Range support, so the video can be seeked (Safari won't play video without it)."""
+        size = f.stat().st_size
+        start, end = 0, size - 1
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start = int(m.group(1))
+                end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+            else:
+                start = max(0, size - int(m.group(2)))
+            if start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        else:
+            self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            with f.open("rb") as fh:
+                fh.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = fh.read(min(256 * 1024, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def do_GET(self) -> None:
         global LAST_POLL, LAST_HIT
         LAST_HIT = time.time()
@@ -425,6 +521,23 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/library":
             LAST_POLL = time.time()
             return self.send_json(library_data())
+        if path in ("/trim", "/trim.html"):
+            return self.send(200, (APP / "trim.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/api/shorts":
+            LAST_POLL = time.time()
+            q = dict(kv.partition("=")[::2] for kv in (self.path.split("?", 1) + [""])[1].split("&") if kv)
+            info, code = shorts_data(re.sub(r"[^0-9a-f]", "", q.get("id", "")))
+            return self.send_json(info, code)
+        if path.startswith("/api/thumb/"):
+            eid, _, n = path[len("/api/thumb/"):].partition("/")
+            f = short_thumb(re.sub(r"[^0-9a-f]", "", eid), n)
+            if f:
+                return self.send(200, f.read_bytes(), "image/jpeg")
+        if path.startswith("/api/short/"):
+            eid, _, n = path[len("/api/short/"):].partition("/")
+            f = short_file(re.sub(r"[^0-9a-f]", "", eid), n)
+            if f:
+                return self.send_file(f, "video/mp4")
         if path in ("/", "/index.html"):
             return self.send(200, (APP / "progress.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/logo.png":
@@ -463,6 +576,27 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/library/"):
             res, code = library_post(path, body)
             return self.send_json(res, code)
+        if path == "/api/shorts/save":
+            e = library.find(str(body.get("id", "")), library.config())
+            if not e or e.get("missing"):
+                return self.send_json({"error": "That episode isn't there any more."}, 404)
+            if being_made(e["folder"]):
+                return self.send_json({"error": "This episode is being made right now. Try again when it's done."}, 409)
+            cut = body.get("cut", [])
+            if not isinstance(cut, list) or not all(isinstance(i, int) for i in cut):
+                return self.send_json({"error": "bad request"}, 400)
+            req = {"file": os.path.basename(str(body.get("file", ""))), "cut": cut,
+                   "a": int(body.get("a", 0)), "b": int(body.get("b", 10 ** 6))}
+            with TRIM_LOCK:
+                try:
+                    r = studio(["save", e["folder"], json.dumps(req)], timeout=900, script="trim.py")
+                except subprocess.TimeoutExpired:
+                    return self.send_json({"error": "That took too long. Try again."}, 500)
+            try:
+                res = json.loads(r.stdout.strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                res = {"error": "Couldn't save the short.", "log": (r.stdout + r.stderr)[-1500:]}
+            return self.send_json(res, 200 if res.get("ok") else 500)
         if path == "/api/savesound" and d:
             sound = body.get("sound")
             if not isinstance(sound, dict):

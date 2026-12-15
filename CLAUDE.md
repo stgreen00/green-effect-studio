@@ -30,6 +30,7 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 | `lab.html` | Sound lab tab (1.7.0): live sliders over two tracks of one minute, saves his sound. See 1.7.0. AI toggle + third track since 1.8.0. |
 | `library.py` | Episode library (1.9.0): one folder per episode, registry, one-time move of 1.8 folders, Trash. Stdlib only. See 1.9.0. |
 | `episodes.html` | Episodes tab (1.9.0): year/month groups, keep, multi-select, Clean up, Delete, Remake. |
+| `trim.py` / `trim.html` | Trim shorts tab (1.10.0): cut words out of a finished short. See 1.10.0. |
 | `ai_sound.py` | AI cleanup (1.8.0): Sidon speech restoration (noise + room echo), installs torch/transformers on first use. See 1.8.0. |
 | `update.sh` | Self-updater (see above). |
 | `make_app.sh` / `droplet.applescript` | The app, in the Applications folder since 1.7.1 (never the Desktop). `droplet.applescript` is a fixed launcher that runs `launcher.applescript` with `run script`. See 1.7.1. |
@@ -117,7 +118,16 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - **Trash, never rm:** `/api/library/trash` waits 12 s (Undo cancels), then `library.to_trash()`: JXA `NSFileManager trashItemAtURL` (no permission prompt), Finder `delete` as a fallback (macOS may ask once). Anything still there is reported on the page (`trash_errors`). Pending deletions are flushed when the server stops. A recording in WorkDrive/iCloud is never trashed unless ticked on its own (unticked by default). Running/queued episodes can't be deleted.
 - **Change…** (`/api/library/where`) saves `library.folder` in his config.json: new episodes only; existing ones stay and stay listed.
 - Untested on a real Mac: JXA trash, Finder fallback, `choose folder`, `st_birthtime`. Tested here in a fake HOME (migration of status + Desktop/Documents folders, cloud folder left in place, adopt + full run, trash/undo/forget/locate/where/keep/remake, Playwright on `/episodes`).
-- **Next (1.10.0):** Trim shorts tab from the mockup.
+- **1.10.0** added the Trim shorts tab from the mockup (see below).
+
+## 1.10.0 (15 Dec 2026): Trim shorts tab
+- Stephen asked for "a very simple editing software" to cut parts out of shorts or make them shorter. Built from the approved mockup's Trim tab, with real video.
+- **Cuts the finished short; no re-render from the episode.** `render_short` writes `Shorts/.trim/<name>.json`: the short's words on its own timeline (`short_timeline()`, shared with `render_short`), length, from/to, `cut`, `a`/`b` (first/last word kept), `edited`, `now`. For shorts made before 1.10, `trim.rebuild()` recomputes them from `.work/transcript.json` + `plan.json` (+ corrections) and checks the result against the real mp4 length (±0.3 s), or marks the short "can't trim".
+- **Saving** (`trim.py save FOLDER JSON`, from `POST /api/shorts/save`): the first save moves the short to `Shorts/.originals/<name>.mp4`; every save re-cuts from that original with the full cut set (trim/atrim + concat, 12 ms fades at each join, re-encode with `venc`). No cuts = the original moves back. Rewrites the short's `.txt` ("Length: 38s, trimmed"), `All shorts - transcripts.txt`, the show notes' length line, and the WorkDrive copy (`GE - …`, only if meta `workdrive` exists). About 4-5 s per short here.
+- **Cut math** (`keep_ranges`, mirrored in `trim.html` `keepRanges`, checked identical): a cut between kept words runs from the gap midpoint (at most 0.25 s after the previous word) to the next gap midpoint (at least 0.15 s before the next word); leading/trailing cuts go to the file edges.
+- **Remake keeps trims:** `main` reads `trim.keep_edits()` before clearing `Shorts/`, wipes `.trim` and `.originals`, renders, then `trim.reapply()` re-cuts any short whose words are exactly the same (by file name), before WorkDrive delivery; the notes' lengths are fixed after `write_notes`.
+- **Page** `/trim?id=<episode id>` (nav tab in all pages; "Trim shorts" button on each episode with shorts): `GET /api/shorts?id=` (no id = newest episode with shorts; runs `trim.py info`), `GET /api/short/<id>/<NN>` (the original if there is one, with HTTP Range for seeking; Safari needs it), `GET /api/thumb/<id>/<NN>` (ffmpeg still cached as `.trim/<name>.jpg`). Saving is refused (409) while that episode is being made. Unsaved cuts show "Not saved" and a leave-page warning.
+- Tested here (fake HOME): rebuild on 1.9 shorts, cut + end trim + save via Playwright (desktop and 390 px, no errors), file length vs predicted within 0.02 s, transcription of the cut file, restore, remake keeps the trim, WorkDrive refresh, forbidden/bad requests. Untested on a real Mac: Safari video seeking and videotoolbox re-encode speed.
 
 ## Testing (Linux container)
 - Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.
@@ -127,6 +137,7 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - AI cleanup: `pip install --index-url https://download.pytorch.org/whl/cpu torch` then `pip install transformers` (plain `pip install torch` pulls several GB of CUDA). `--preview 60` runs it; `--sound-lab-ai` makes the lab's AI track.
 - Sound lab: `python3 studio.py VIDEO --sound-lab`, then serve `progress.py` from a fake-HOME copy and drive `/lab?id=` with Playwright; compare `window.__render(s)` with ffmpeg (amerge + pan blend of the two tracks + the EQ part of `custom_chain`).
 - Episodes (1.9): fake HOME with old `<name> - Studio` folders + status files, then `HOME=… python3 -c "import library; library.migrate()"`. Stub `osascript`: for `-l JavaScript` move the args into `$HOME/.Trash` (rename on clash); for `choose folder` print a path. Drive `/episodes` with Playwright.
+- Trim (1.10): `HOME=… python3 trim.py info FOLDER` / `trim.py save FOLDER '{"file":…,"cut":[…],"a":0,"b":N}'`; drive `/trim` with Playwright and compare `window.__keepRanges(n, cut, a, b)` with `trim.keep_ranges`.
 - In a fake-HOME test, replace `update.sh` with `exit 0`: buttons in the progress window start `run.sh` without `GES_UPDATED`.
 - `run.sh` + the progress window can be tested against a fake HOME, with stub `caffeinate`, `osascript` and `open` on PATH and `GES_UPDATED=1` (otherwise the updater installs `main` over the test copy). Screenshot the page with Playwright.
 - The updater can be tested against a fake HOME. Keep its offline behaviour intact: no network means a silent no-op.
