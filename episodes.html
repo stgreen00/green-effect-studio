@@ -129,7 +129,8 @@ const PARTS = {
   mp3: ["Podcast Audio (MP3)", ""],
   srt: ["Captions (SRT)", ""],
   notes: ["Show Notes", ""],
-  shorts: ["Shorts", "The shorts and their transcripts"],
+  pack: ["Content Pack", "Blog post, newsletter blurb and email"],
+  shorts: ["Shorts", "The shorts in every size, and their transcripts"],
   test: ["Sound test", "Sound test clips"],
   lab: ["Sound lab", "The one-minute tracks for the Sound lab"],
   work: ["Working files", "Saved steps that make re-runs fast. Safe to delete"],
@@ -260,7 +261,7 @@ function epRow(e) {
   const links = e.missing
     ? `<button data-act="locate" data-id="${e.id}">Locate…</button><button data-act="forget" data-id="${e.id}">Remove from list</button>`
     : [`<button data-act="open" data-id="${e.id}" data-k="folder">Open folder</button>`,
-       has("cap") ? L("cap", "Full episode") : L("raw", "Full episode"), L("mp3", "MP3"), L("notes", "Show notes"),
+       has("cap") ? L("cap", "Full episode") : L("raw", "Full episode"), L("mp3", "MP3"), L("notes", "Show notes"), L("pack", "Content pack"),
        has("shorts") ? `<button data-act="open" data-id="${e.id}" data-k="shorts">Shorts${e.shorts ? " (" + e.shorts + ")" : ""}</button>` : "",
        e.shorts && !e.making ? `<a class="lb" href="/trim?id=${encodeURIComponent(e.id)}">Trim shorts</a>` : "",
        e.workdrive ? `<button data-act="open" data-id="${e.id}" data-k="wd">WorkDrive</button>` : "",

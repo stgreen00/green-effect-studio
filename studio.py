@@ -144,7 +144,7 @@ def probe(path: Path) -> dict:
     num, den = (v.get("r_frame_rate") or "30/1").split("/")
     return {"duration": float(d["format"]["duration"]), "width": int(v["width"]),
             "height": int(v["height"]), "fps": float(num) / float(den or 1),
-            "vcodec": v.get("codec_name", "")}
+            "rate": v.get("r_frame_rate") or "30/1", "vcodec": v.get("codec_name", "")}
 
 
 _ENCODERS: str | None = None
@@ -960,17 +960,19 @@ def find_claude_cli() -> str | None:
     return None
 
 
-def ask_claude(prompt: str, cfg: dict, work: Path) -> dict:
-    c = cfg["claude"]
+def ask_claude(prompt: str, cfg: dict, work: Path, schema: dict | None = None, quiet: bool = False) -> dict:
+    """quiet (1.12): runs beside another step, so it leaves the progress window alone."""
+    c, schema = cfg["claude"], schema or PLAN_SCHEMA
     if os.environ.get("ANTHROPIC_API_KEY"):
         import anthropic
-        log(f"Asking Claude ({c['model']}) to pick shorts and write show notes…")
-        STATUS.progress(0.0, "Claude is reading the transcript (usually 1–4 minutes)")
+        if not quiet:
+            log(f"Asking Claude ({c['model']}) to pick shorts and write show notes…")
+            STATUS.progress(0.0, "Claude is reading the transcript (usually 1–4 minutes)")
         client = anthropic.Anthropic()
         with client.messages.stream(
             model=c["model"], max_tokens=32000,
             output_config={"effort": c.get("effort", "high"),
-                           "format": {"type": "json_schema", "schema": PLAN_SCHEMA}},
+                           "format": {"type": "json_schema", "schema": schema}},
             messages=[{"role": "user", "content": prompt}],
         ) as stream:
             msg = stream.get_final_message()
@@ -981,10 +983,11 @@ def ask_claude(prompt: str, cfg: dict, work: Path) -> dict:
         return json.loads(next(b.text for b in msg.content if b.type == "text"))
     cli = find_claude_cli()
     if cli:
-        log("Asking Claude (via your Claude Code login) to pick shorts and write show notes…")
-        STATUS.progress(0.0, "Claude is reading the transcript (usually 1–4 minutes)")
+        if not quiet:
+            log("Asking Claude (via your Claude Code login) to pick shorts and write show notes…")
+            STATUS.progress(0.0, "Claude is reading the transcript (usually 1–4 minutes)")
         full = (prompt + "\n\nDo not use any tools. Reply with ONLY one JSON object (no prose, no code fences) "
-                "that matches this JSON Schema:\n" + json.dumps(PLAN_SCHEMA))
+                "that matches this JSON Schema:\n" + json.dumps(schema))
         r = subprocess.run([cli, "-p", "--output-format", "json"], input=full, capture_output=True,
                            text=True, cwd=work, timeout=1800)
         if r.returncode:
@@ -1066,15 +1069,52 @@ def style(name, font, size, primary, outline_c, back_c, border_style, outline, s
             f"{border_style},{outline},{shadow},{align},{ml},{mr},{mv},1")
 
 
-def write_srt(words: list[dict], path: Path) -> None:
+def write_srt(words: list[dict], path: Path, offset: float = 0.0) -> None:
     chunks = chunk_words(words, 42, max_dur=5.0)
     out = []
     for n, (c, (s, e)) in enumerate(zip(chunks, chunk_windows(chunks)), 1):
-        out.append(f"{n}\n{srt_time(s)} --> {srt_time(e)}\n{' '.join(x['w'] for x in c)}\n")
+        out.append(f"{n}\n{srt_time(s + offset)} --> {srt_time(e + offset)}\n{' '.join(x['w'] for x in c)}\n")
     path.write_text("\n".join(out))
 
 
 # ───────────────────────── 4. full episode ─────────────────────────
+
+def bookends(cfg: dict) -> dict | None:
+    """1.12: the branded intro and outro (assets/intro/<style>/), or None when they're off."""
+    d = ASSETS / "intro" / str(cfg.get("intro", {}).get("style") or "none")
+    if not all((d / n).exists() for n in ("info.json", "intro.mp4", "intro.flac", "outro.mp4", "outro.flac")):
+        return None
+    return {**json.loads((d / "info.json").read_text()), "dir": d}
+
+
+def intro_len(cfg: dict) -> float:
+    """Seconds the intro adds before the recording starts: captions, chapters and times in the notes move by this."""
+    b = bookends(cfg)
+    return float(b["intro"]) if b else 0.0
+
+
+def episode_audio(clean: Path, work: Path, b: dict, length: float) -> Path:
+    """The cleaned voice with the intro and outro music. The music runs on a little under his first words and
+    comes in under his last ones; the voice itself isn't touched."""
+    out = work / "episode.wav"
+    i, o = float(b["intro"]), float(b["outro"])
+    ff(["-i", clean, "-i", b["dir"] / "intro.flac", "-i", b["dir"] / "outro.flac", "-filter_complex",
+        f"[0:a]atrim=end={length:.3f},adelay={round(i * 1000)}:all=1[v];"
+        f"[2:a]adelay={round(max(0, i + length - float(b['lead'])) * 1000)}:all=1[o];"
+        f"[v][1:a][o]amix=inputs=3:normalize=0:duration=longest,alimiter=limit=0.92:level=false,apad[a]",
+        "-map", "[a]", "-t", f"{i + length + o:.3f}", "-ar", 48000, "-ac", 2, "-c:a", "pcm_s16le", out])
+    return out
+
+
+def bookend_video(b: dict, first_input: int, W: int, H: int, info: dict) -> tuple[list, str]:
+    """ffmpeg inputs and the filter that puts the intro and outro around the picture labelled [epi], giving [v]."""
+    rate = info["rate"] if 10 <= info["fps"] <= 121 else "30"
+    fit = (f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,pad={W}:{H}:-1:-1,setsar=1,"
+           f"fps={rate},format=yuv420p")
+    n = first_input
+    return (["-i", b["dir"] / "intro.mp4", "-i", b["dir"] / "outro.mp4"],
+            f"[{n}:v]{fit}[bi];[{n + 1}:v]{fit}[bo];[bi][epi][bo]concat=n=3:v=1:a=0[v]")
+
 
 def render_episode(src: Path, info: dict, clean: Path, words: list[dict], work: Path, out: Path,
                    cfg: dict, limit: float | None, stem: str) -> list[Path]:
@@ -1083,27 +1123,43 @@ def render_episode(src: Path, info: dict, clean: Path, words: list[dict], work: 
     e = cfg["episode"]
 
     # a) Clean version: original picture untouched (no re-encode) + cleaned audio.
-    ext = ".mp4" if info["vcodec"] in ("h264", "hevc") else ".mov"
+    # With an intro (1.12) the picture is re-encoded, so both versions, the MP3, the captions file and the
+    # chapters all share one timeline. The untouched recording is in the episode folder either way.
+    b = bookends(cfg)
+    ext = ".mp4" if b or info["vcodec"] in ("h264", "hevc") else ".mov"
     clean_vid = out / f"{stem} - Full Episode (no captions){ext}"
     log("Full episode, no captions (original video + cleaned audio)…")
     end_t = limit or info["duration"]
     STATUS.progress(0.0, "Episode without captions")
-    ff(lim + ["-i", src, "-i", clean, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-              "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", clean_vid],
-       total=end_t, span=(0.0, 0.08))
+    offset, whole, p1 = 0.0, end_t, 0.08
+    if b:
+        offset, p1 = float(b["intro"]), 0.35
+        whole = offset + end_t + float(b["outro"])
+        log(f"Adding your intro and outro ({cfg['intro']['style']})…")
+        clean = episode_audio(clean, work, b, end_t)
+        W0, H0 = info["width"] // 2 * 2, info["height"] // 2 * 2
+        extra, join = bookend_video(b, 2, W0, H0, info)
+        ff(lim + ["-i", src, "-i", clean, *extra, "-filter_complex",
+                  f"[0:v]scale={W0}:{H0},setsar=1,format=yuv420p[epi];{join}", "-map", "[v]", "-map", "1:a:0",
+                  *venc(max(H0, 1080)), "-c:a", "aac", "-b:a", "192k", "-t", f"{whole:.3f}",
+                  "-movflags", "+faststart", clean_vid], total=whole, span=(0.0, p1))
+    else:
+        ff(lim + ["-i", src, "-i", clean, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+                  "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", clean_vid],
+           total=end_t, span=(0.0, p1))
     made.append(clean_vid)
 
     # b) Podcast audio for Apple/Spotify.
     mp3 = out / f"{stem} - Podcast Audio.mp3"
-    STATUS.progress(0.08, "Podcast MP3")
+    STATUS.progress(p1, "Podcast MP3")
     ff(["-i", clean, "-c:a", "libmp3lame", "-b:a", cfg["audio"]["mp3_bitrate"],
         "-metadata", f"artist={cfg['host']}", "-metadata", f"album={cfg['show_name']}",
-        "-metadata", f"title={stem}", mp3], total=end_t, span=(0.08, 0.15))
+        "-metadata", f"title={stem}", mp3], total=whole, span=(p1, p1 + 0.07))
     made.append(mp3)
 
     # c) Captions file for YouTube.
     srt = out / f"{stem} - Captions.srt"
-    write_srt(words, srt)
+    write_srt(words, srt, offset)
     made.append(srt)
 
     if not e.get("make_captioned_version", True):
@@ -1132,25 +1188,32 @@ def render_episode(src: Path, info: dict, clean: Path, words: list[dict], work: 
     (work / "episode.ass").write_text(ass_file(W, H, styles, events, wrap=2))
 
     lg = e.get("logo", {})
-    inputs = lim + ["-i", src, "-i", clean]
+    inputs, n_in = lim + ["-i", src, "-i", clean], 2
     vf = f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1[base];"
     if lg.get("show") and (ASSETS / "logo.png").exists():
         lh = round(H * lg["height_pct"] / 100)
         pad = round(lh * 0.08)
         m = round(H * 0.03)
         inputs += ["-loop", 1, "-i", ASSETS / "logo.png"]
+        n_in += 1
         # 1.6.0: the logo alone on its transparent background (no black box behind it), same size and spot as before.
         vf += (f"[2:v]scale=-2:{lh - 2 * pad},format=rgba[lg];"
                f"[base][lg]overlay={m + pad}:{m + pad}:shortest=1:format=auto[ov];[ov]")
     else:
         vf += "[base]"
-    vf += "subtitles=episode.ass:fontsdir=fonts,format=yuv420p[v]"
+    vf += "subtitles=episode.ass:fontsdir=fonts,format=yuv420p"
+    if b:
+        extra, join = bookend_video(b, n_in, W, H, info)
+        inputs += extra
+        vf += f",setsar=1[epi];{join}"
+    else:
+        vf += "[v]"
     cap_vid = out / f"{stem} - Full Episode (captions).mp4"
     log(f"Full episode with captions, logo and call-to-action ({W}x{H}) — the longest step…")
-    STATUS.progress(0.15, "Episode with captions, logo and call-to-action")
+    STATUS.progress(p1 + 0.07, "Episode with captions, logo and call-to-action")
     ff(inputs + ["-filter_complex", vf, "-map", "[v]", "-map", "1:a:0", *venc(H),
-                 "-c:a", "aac", "-b:a", "192k", "-t", end_t, "-movflags", "+faststart", cap_vid], cwd=work,
-       total=end_t, span=(0.15, 1.0))
+                 "-c:a", "aac", "-b:a", "192k", "-t", f"{whole:.3f}", "-movflags", "+faststart", cap_vid], cwd=work,
+       total=whole, span=(p1 + 0.07, 1.0))
     made.insert(0, cap_vid)
     return made
 
@@ -1234,30 +1297,25 @@ def short_name(n: int, sh: dict) -> str:
     return f"{n:02d} - {safe_name(sh.get('title', 'Short'))}.mp4"
 
 
-def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, clean: Path, work: Path,
-                 outdir: Path, cfg: dict, of: int = 1) -> Path | None:
-    s = cfg["shorts"]
-    tl = short_timeline(sh, words, info["duration"], cfg)
-    if not tl:
-        log(f"  Short {n}: couldn't line up with the transcript — skipped.")
-        return None
-    s0, s1, segs, clip_words, total = tl["s0"], tl["s1"], tl["segs"], tl["words"], tl["total"]
+# 1.12: the same short for other feeds, re-cropped from the recording (so more of the picture shows). Each goes in
+# its own folder inside Shorts, under the same file name; trim.py trims them together.
+SIZES = {"feed": ("Portrait 4x5", 1080, 1350), "square": ("Square 1x1", 1080, 1080)}
 
-    # 9:16 crop, centred on the face.
-    W, H = info["width"], info["height"]
-    if W / H > 9 / 16:
+
+def crop_to(W: int, H: int, OW: int, OH: int, cx: float) -> str:
+    """The biggest OW:OH window in the picture, centred on the face (cx, 0-1)."""
+    if W / H > OW / OH:
         ch = H - H % 2
-        cw = int(ch * 9 / 16) // 2 * 2
-        cx = face_x(src, s0, s1 - s0, W, H)
-        x = int(min(max(cx * W - cw / 2, 0), W - cw)) // 2 * 2
-        crop = f"crop={cw}:{ch}:{x}:0"
-    else:
-        cw = W - W % 2
-        ch = int(cw * 16 / 9) // 2 * 2
-        crop = f"crop={cw}:{min(ch, H)}:0:{max(0, (H - ch) // 2)}"
+        cw = int(ch * OW / OH) // 2 * 2
+        return f"crop={cw}:{ch}:{int(min(max(cx * W - cw / 2, 0), W - cw)) // 2 * 2}:0"
+    cw = W - W % 2
+    ch = min(int(cw * OH / OW) // 2 * 2, H - H % 2)
+    # upright recordings: a face sits above the middle
+    return f"crop={cw}:{ch}:0:{int((H - ch) * (0.5 if OH / OW > 1.5 else 0.3)) // 2 * 2}"
 
-    # Captions + hook headline.
-    OW, OH = 1080, 1920
+
+def short_ass(path: Path, sh: dict, clip_words: list[dict], total: float, s: dict, OW: int, OH: int) -> None:
+    """Captions + hook headline for shorts.style "captioned"."""
     c, hk = s["captions"], s["hook"]
     styles = [style("Cap", c["font"], c["size"], ass_color(c["text_color"]), ass_color(c["outline_color"]),
                     ass_color("#000000", 0.5), 1, c["outline"], 2, 2, 70, 70,
@@ -1276,9 +1334,22 @@ def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, cle
                 wd = rf"{{\1c{ass_color(hk['highlight_color'])}}}{wd}{{\1c{ass_color(hk['text_color'])}}}"
             hook_words.append(wd)
         events.insert(0, f"Dialogue: 1,{ass_time(0)},{ass_time(total)},Hook,,0,0,0,,{' '.join(hook_words)}")
-    ass_name = f"short{n:02d}.ass"
-    (work / ass_name).write_text(ass_file(OW, OH, styles, events, wrap=0))
+    path.write_text(ass_file(OW, OH, styles, events, wrap=0))
+
+
+def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, clean: Path, work: Path,
+                 outdir: Path, cfg: dict, of: int = 1) -> Path | None:
+    s = cfg["shorts"]
+    tl = short_timeline(sh, words, info["duration"], cfg)
+    if not tl:
+        log(f"  Short {n}: couldn't line up with the transcript — skipped.")
+        return None
+    s0, s1, segs, clip_words, total = tl["s0"], tl["s1"], tl["segs"], tl["words"], tl["total"]
+
+    W, H = info["width"], info["height"]
     burn = s.get("style", "clean") == "captioned"   # 1.4.0: clean by default; Stephen adds text in his own tools
+    cx = face_x(src, s0, s1 - s0, W, H) if W / H > 9 / 16 else 0.5
+    outs = [("", 1080, 1920)] + [SIZES[k] for k in s.get("extra_sizes", []) if k in SIZES]
 
     # Trim pieces, join, crop, caption.
     A = max(0.0, s0 - 1.0)
@@ -1289,15 +1360,28 @@ def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, cle
         parts.append(f"[1:a]atrim=start={a - A:.3f}:end={b - A:.3f},asetpts=PTS-STARTPTS[a{k}]")
         labels.append(f"[v{k}][a{k}]")
     fc = ";".join(parts) + f";{''.join(labels)}concat=n={len(segs)}:v=1:a=1[vc][ac];"
-    fc += (f"[vc]{crop},scale={OW}:{OH}:flags=lanczos,setsar=1" + (f",subtitles={ass_name}:fontsdir=fonts" if burn else "") + ","
-           f"format=yuv420p[v];[ac]afade=t=in:d=0.04,afade=t=out:st={max(0, total - 0.2):.3f}:d=0.2[a]")
     name = short_name(n, sh)
+    fc += f"[ac]afade=t=in:d=0.04,afade=t=out:st={max(0, total - 0.2):.3f}:d=0.2,asplit={len(outs)}" + \
+        "".join(f"[a_{k}]" for k in range(len(outs)))
+    fc += f";[vc]split={len(outs)}" + "".join(f"[c{k}]" for k in range(len(outs)))
+    maps = []
+    for k, (sub, OW, OH) in enumerate(outs):
+        subs = ""
+        if burn:
+            ass_name = f"short{n:02d}-{OH}.ass"
+            short_ass(work / ass_name, sh, clip_words, total, s, OW, OH)
+            subs = f",subtitles={ass_name}:fontsdir=fonts"
+        fc += (f";[c{k}]{crop_to(W, H, OW, OH, cx)},scale={OW}:{OH}:flags=lanczos,setsar=1{subs},"
+               f"format=yuv420p[v_{k}]")
+        (outdir / sub).mkdir(exist_ok=True)
+        maps += ["-map", f"[v_{k}]", "-map", f"[a_{k}]", *venc(OH), "-r", round(info["fps"]) or 30,
+                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", outdir / sub / name]
     dest = outdir / name
     STATUS.progress((n - 1) / of, f"Short {n} of {of}: {sh.get('title', '')}".strip(": "))
     ff(["-ss", f"{A:.3f}", "-t", f"{D:.3f}", "-i", src, "-ss", f"{A:.3f}", "-t", f"{D:.3f}", "-i", clean,
-        "-filter_complex", fc, "-map", "[v]", "-map", "[a]", *venc(OH), "-r", round(info["fps"]) or 30,
-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dest], cwd=work,
-       total=total, span=((n - 1) / of, n / of))
+        "-filter_complex", fc, *maps], cwd=work, total=total, span=((n - 1) / of, n / of))
+    off = intro_len(cfg)                           # 1.12: times as they are in the finished episode
+    s0, s1 = s0 + off, s1 + off
     sh["_file"], sh["_length"], sh["_from"], sh["_to"] = name, total, s0, s1
     sh["_text"] = " ".join(w["w"] for w in clip_words).strip()
     (outdir / f"{name[:-4]}.txt").write_text(short_text(sh) + "\n")
@@ -1359,7 +1443,8 @@ def deliver(shorts: list[dict], sdir: Path, stem: str, cfg: dict) -> Path | None
 
 # ───────────────────────── 6. notes ─────────────────────────
 
-def write_notes(path: Path, stem: str, data: dict, shorts: list[dict], sents: list[dict]) -> None:
+def write_notes(path: Path, stem: str, data: dict, shorts: list[dict], sents: list[dict],
+                offset: float = 0.0) -> None:
     ep = data.get("episode", {})
     L = [f"# {stem}", ""]
     if ep.get("titles"):
@@ -1369,8 +1454,7 @@ def write_notes(path: Path, stem: str, data: dict, shorts: list[dict], sents: li
     if ep.get("chapters"):
         L += ["## Chapters (paste into the YouTube description)"]
         chs = sorted(ep["chapters"], key=lambda c: c["start"])
-        chs[0]["start"] = 0
-        L += [f"{mmss(c['start'])} {c['title']}" for c in chs] + [""]
+        L += [f"{mmss(c['start'] + offset if k else 0)} {c['title']}" for k, c in enumerate(chs)] + [""]
     if ep.get("tags"):
         L += ["## Tags", ", ".join(ep["tags"]), ""]
     if shorts:
@@ -1380,7 +1464,7 @@ def write_notes(path: Path, stem: str, data: dict, shorts: list[dict], sents: li
                   f"- Length: {sh['_length']:.0f}s · from {mmss(sh['_from'])} to {mmss(sh['_to'])} in the episode"
                   f" · score {sh.get('score', '?')}/10",
                   f"- On-screen hook: {sh.get('hook', '')}", "", "Caption:", "", sh.get("caption", ""), ""]
-    L += ["## Transcript", "", *[f"[{mmss(x['s'])}] {x['text']}" for x in sents], ""]
+    L += ["## Transcript", "", *[f"[{mmss(x['s'] + offset)}] {x['text']}" for x in sents], ""]
     path.write_text("\n".join(L))
 
 
@@ -1413,6 +1497,34 @@ def load_env() -> None:
             if "=" in line and not line.strip().startswith("#"):
                 k, v = line.split("=", 1)
                 os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def recording_check(src: Path, work: Path, cfg: dict, limit: float | None, ai: bool, first: bool = True) -> None:
+    """1.12: tell him right away if the recording itself has a problem (check.py). Never stops the episode."""
+    if not cfg.get("recording_check", True):
+        return
+    try:
+        import check
+        keyf = work / "check.json"
+        st = src.stat()
+        key = [st.st_size, round(st.st_mtime), limit]
+        saved = library.read_json(keyf)
+        if saved.get("key") != key:
+            STATUS.progress(0.0, "Checking the recording")
+            saved = {"key": key, "m": check.measure(FFMPEG, FFPROBE, src, limit)}
+            keyf.write_text(json.dumps(saved))
+        r = check.judge(saved["m"], ai)
+        STATUS.set(check={"level": r["level"], "items": r["items"]})
+        if not first:
+            return
+        if r["level"] == "ok":
+            log("Recording check: sounds good.")
+        for i in r["items"]:
+            log(f"Recording check: {i['title']}. {i['text']}")
+        if r["level"] == "redo":
+            log(f"━━ Check your recording: {r['items'][0]['title']}")    # also a Mac notification
+    except Exception as e:  # noqa: BLE001
+        log(f"Couldn't check the recording ({e}).")
 
 
 def main() -> None:
@@ -1525,7 +1637,11 @@ def main() -> None:
 
     log("━━ Step 1/5 · Clean up audio")
     STATUS.step(1)
+    ai = ai_on(cfg["audio"])
+    recording_check(src, work, cfg, limit, ai)
     clean = clean_audio(src, work, cfg, limit, duration)
+    if ai and not library.read_json(work / "sound.json").get("ai"):
+        recording_check(src, work, cfg, limit, False, first=False)     # AI didn't work: don't say it fixed things
     log("━━ Step 2/5 · Transcribe")
     STATUS.step(2)
     words = transcribe(clean, work, cfg)
@@ -1533,6 +1649,8 @@ def main() -> None:
     STATUS.step(3)
     data = plan(words, work, cfg, duration, args.replan)
     words = apply_corrections(words, data.get("corrections", []))
+    import content
+    pack = content.start(sentences(words), data, cfg, work, args.replan, ask_claude, log)   # beside steps 4 and 5
 
     made: list[Path] = []
     if not args.shorts_only:
@@ -1550,7 +1668,8 @@ def main() -> None:
         trims = trim.keep_edits(shown / "Shorts")   # 1.10: trims he saved, put back on the new shorts if the words match
         for old in [*sdir.glob("[0-9][0-9] - *.mp4"), *sdir.glob("[0-9][0-9] - *.txt")]:  # clear an earlier run
             old.unlink()
-        for d in (sdir / ".trim", sdir / ".originals", trim.tdir(sdir), trim.originals(sdir)):
+        for d in (sdir / ".trim", sdir / ".originals", trim.tdir(sdir), trim.originals(sdir),
+                  *(sdir / sub for sub, _, _ in SIZES.values())):
             shutil.rmtree(d, ignore_errors=True)
         picks = sorted(data.get("shorts", []), key=lambda x: -int(x.get("score", 0)))
         picks = [p for p in picks if float(p["start"]) < duration][: shorts_target(cfg, duration)]
@@ -1575,12 +1694,17 @@ def main() -> None:
         except Exception as e:  # noqa: BLE001
             log(f"Couldn't copy the shorts to WorkDrive ({e}); they are in the Studio folder.")
     notes = out / f"{stem} - Show Notes.md"
-    write_notes(notes, stem, data, done_shorts, sentences(words))
+    write_notes(notes, stem, data, done_shorts, sentences(words), intro_len(cfg))
     if delivered:
         notes.write_text(f"Shorts and transcripts copied to WorkDrive for review: {delivered}\n\n" + notes.read_text())
     for name, length in retrimmed.items():
         trim.refresh_notes(out, name, length, True)
     made.append(notes)
+    pack_file = out / f"{stem} - {content.NAME}"
+    if pack:
+        STATUS.progress(1.0, "Finishing the content pack")
+        if pack.save(pack_file, stem):
+            made.append(pack_file)
 
     if home:
         STATUS.progress(1.0, "Saving to WorkDrive" if library.in_cloud(home) else "Saving")
@@ -1595,7 +1719,7 @@ def main() -> None:
         except Exception as e:  # noqa: BLE001
             log(f"Couldn't back up your settings ({e}).")
     log(f"Done in {(time.time() - t0) / 60:.1f} min. Everything is in:\n    {shown}")
-    STATUS.set(state="done", finished=time.time(), progress=1.0, detail="",
+    STATUS.set(state="done", finished=time.time(), progress=1.0, detail="", pack=pack_file in made,
                shorts=len(done_shorts), workdrive=str(delivered or ""))
     for p in made:
         print(f"      • {p.name}")

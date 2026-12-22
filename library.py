@@ -28,6 +28,7 @@ from __future__ import annotations
 import fcntl
 import filecmp
 import hashlib
+import html
 import json
 import os
 import shutil
@@ -44,7 +45,7 @@ WD_CACHE = LOGS / "workdrive.json"
 META = ".episode.json"                      # 1.9/1.10 episode info (hidden); still read
 DATA = "Studio data"                        # 1.11: visible, so WorkDrive surely syncs it
 META_FILE = "episode.json"
-DATA_FILES = ("transcript.json", "plan.json", "sound.json")   # kept with the episode: a remake needs no redo
+DATA_FILES = ("transcript.json", "plan.json", "sound.json", "content.json")   # kept with the episode: a remake needs no redo
 MARKER = "_Green Effect Studio settings"
 MARKER_FILE = "studio.json"
 DEFAULT_FOLDER = "~/Movies/Green Effect Episodes"
@@ -892,6 +893,15 @@ def rename_episode(folder, new_name: str, ffmpeg: str | None = None, log=print) 
                 notes.write_text(f"# {new}\n" + t[len(f"# {old}\n"):])
         except (OSError, UnicodeError):
             pass
+    pack = folder / f"{new} - Content Pack.html"          # 1.12
+    if pack.is_file():
+        try:
+            t, esc = pack.read_text(), html.escape
+            for tag in ("<title>", "<h1>"):
+                t = t.replace(tag + esc(old), tag + esc(new), 1)
+            pack.write_text(t)
+        except (OSError, UnicodeError):
+            pass
     try:
         if case_only:
             tmp_dir = folder.with_name(f"{new}.renaming")
@@ -1066,6 +1076,7 @@ PARTS = [  # key, label, how to find it
     ("mp3", "Podcast Audio (MP3)"),
     ("srt", "Captions (SRT)"),
     ("notes", "Show Notes"),
+    ("pack", "Content Pack"),
     ("shorts", "Shorts"),
     ("test", "Sound test"),
     ("lab", "Sound lab"),
@@ -1098,6 +1109,8 @@ def part_paths(folder: Path, m: dict) -> dict[str, list[Path]]:
             k = "srt"
         elif n.endswith(" - Show Notes.md"):
             k = "notes"
+        elif n.endswith(" - Content Pack.html"):
+            k = "pack"
         elif n == "Shorts" and p.is_dir():
             k = "shorts"
         elif n in ("Sound test", "Sound tests") and p.is_dir():

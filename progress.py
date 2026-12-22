@@ -603,6 +603,8 @@ class Handler(BaseHTTPRequestHandler):
             target = {"folder": d.get("out"), "log": d.get("log"), "video": d.get("video"),
                       "workdrive": d.get("workdrive"), "soundtest": d.get("soundtest"),
                       "original": d.get("original")}.get(what)
+            if what == "pack" and d.get("out"):                       # 1.12; found by name, so a rename is fine
+                target = next((str(p) for p in Path(d["out"]).glob("* - Content Pack.html")), None)
             if what == "folder" and target and not os.path.isdir(target):
                 target, what = d.get("video"), "video"
             if target and os.path.exists(target):

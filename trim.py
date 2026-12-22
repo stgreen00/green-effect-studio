@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import library
@@ -43,8 +44,10 @@ def originals(sdir: Path) -> Path:
     return sdir.parent / library.DATA / "Before trimming"
 
 
-def original(sdir: Path, name: str) -> Path:
-    return originals(sdir) / name
+def variants(sdir: Path, name: str) -> list[str]:
+    """1.12: the folders holding this short in other sizes ("Square 1x1" …), made or already trimmed."""
+    return [sub for sub, _, _ in S.SIZES.values()
+            if (sdir / sub / name).exists() or (originals(sdir) / sub / name).exists()]
 
 
 def upgrade(sdir: Path) -> None:
@@ -81,7 +84,8 @@ def save_state(sdir: Path, name: str, st: dict) -> None:
 
 def write_state(sdir: Path, name: str, title: str, words: list[dict], length: float, frm: float, to: float) -> None:
     """A freshly made short: nothing cut yet. An older original of the same name is stale now."""
-    original(sdir, name).unlink(missing_ok=True)
+    for sub in ("", *(x for x, _, _ in S.SIZES.values())):
+        (originals(sdir) / sub / name).unlink(missing_ok=True)
     words = [{"w": w["w"], "s": round(w["s"], 3), "e": round(w["e"], 3)} for w in words]
     save_state(sdir, name, {"v": 1, "file": name, "title": title, "words": words, "length": round(length, 3),
                             "from": frm, "to": to, "cut": [], "a": 0, "b": len(words) - 1,
@@ -271,26 +275,33 @@ def save(folder: Path, name: str, cut, a, b, copy: bool = True) -> dict:
     gone = removed_words(st, cut, a, b)
     if len(gone) >= n:
         return {"error": "That would cut every word. Leave at least a few."}
-    orig = original(sdir, name)
     stem = name[:-4]
+    files = [(sdir / sub / name, originals(sdir) / sub / name) for sub in ("", *variants(sdir, name))]
     if not gone:
-        if orig.exists():                         # Undo all cuts, saved: the original comes back
-            os.replace(orig, sdir / name)
+        for f, orig in files:                     # Undo all cuts, saved: the original comes back
+            if orig.exists():
+                f.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(orig, f)
         length, kept, edited = st["length"], words, False
     else:
-        if not orig.exists():
-            orig.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(sdir / name, orig)
         keep = keep_ranges(words, gone, st["length"])
-        tmp = scratch(folder) / f"{stem}.part.mp4"      # made on the Mac; only the finished file goes to WorkDrive
-        try:
-            cut_video(orig, tmp, keep)
-            library.remove(sdir / name)
-            library.move(tmp, sdir / name)
+        tmps = [scratch(folder) / f"{stem}.{k}.part.mp4" for k in range(len(files))]    # made on the Mac; only the
+        try:                                                                          # finished files go to WorkDrive
+            for f, orig in files:
+                if not orig.exists():
+                    orig.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(f, orig)
+            with ThreadPoolExecutor(3) as ex:     # every size at once, so all of them get the same cut or none do
+                list(ex.map(lambda x: cut_video(x[0][1], x[1], keep), zip(files, tmps)))
+            for (f, _), tmp in zip(files, tmps):
+                f.parent.mkdir(parents=True, exist_ok=True)
+                library.remove(f)
+                library.move(tmp, f)
         except BaseException:
-            tmp.unlink(missing_ok=True)
-            if not (sdir / name).exists():        # never leave him without the short
-                shutil.copy2(orig, sdir / name)
+            for (f, orig), tmp in zip(files, tmps):
+                tmp.unlink(missing_ok=True)
+                if not f.exists() and orig.exists():      # never leave him without the short
+                    shutil.copy2(orig, f)
             raise
         length, kept, edited = sum(y - x for x, y in keep), retime(words, gone, keep), True
     (sdir / f"{stem}.txt").write_text(text_block(name, st, kept, length, edited) + "\n")

@@ -1,0 +1,104 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- The intro and outro cards. window.seek(t) draws the picture at t seconds; build.py photographs every frame. -->
+<style>
+@font-face { font-family: Anton; src: url(../../assets/fonts/Anton-Regular.ttf); }
+@font-face { font-family: Mont; src: url(../../assets/fonts/Montserrat-SemiBold.ttf); font-weight: 600; }
+@font-face { font-family: Mont; src: url(../../assets/fonts/Montserrat-ExtraBold.ttf); font-weight: 800; }
+:root { --lime: #a2e743; --green: #61d739; --yellow: #fdfd4f; }
+* { margin: 0; box-sizing: border-box; }
+body { width: 1920px; height: 1080px; overflow: hidden; background: #000; color: #fff; }
+#s, #s > * { position: absolute; }
+#s { inset: 0; overflow: hidden; }
+.word { inset: 0; display: grid; place-items: center; font: 400 430px/1 Anton; text-transform: uppercase; letter-spacing: .01em; }
+.word span { display: block; }
+.logo { left: 50%; top: 50%; width: 904px; height: 800px; margin: -400px 0 0 -452px; }
+.logo img, .logo i { position: absolute; inset: 0; width: 100%; height: 100%; }
+.logo i { -webkit-mask: url(../../assets/logo.png) 0 0/100% 100%; mask: url(../../assets/logo.png) 0 0/100% 100%; }
+.bar { height: 300px; width: 3200px; left: -640px; transform-origin: 50% 50%; }
+.cta { left: 930px; top: 250px; width: 900px; }
+.cta div { transform-origin: 0 50%; }
+.q { font: 400 104px/1.08 Anton; text-transform: uppercase; }
+.how { font: 800 42px/1 Mont; letter-spacing: .14em; text-transform: uppercase; color: var(--lime); margin-top: 38px; }
+.num { font: 400 172px/1.12 Anton; color: var(--yellow); white-space: nowrap; }
+.rule { height: 8px; width: 760px; margin: 26px 0 34px; background: linear-gradient(90deg, var(--yellow), var(--lime), var(--green)); }
+.web { font: 800 44px/1.3 Mont; }
+.foot { font: 600 34px/1.5 Mont; color: #c4c5c8; }
+#fade { inset: 0; background: #000; }
+</style>
+<div id="s"></div>
+<script>
+const Q = new URLSearchParams(location.search), STYLE = Q.get("style"), KIND = Q.get("kind"), LEN = +Q.get("len"), BEAT = +Q.get("beat");
+const CTA = JSON.parse(Q.get("cta") || '["Mortgage questions?","Text or call","519-500-1789","thefinancialcollective.ca"]');
+const S = document.getElementById("s");
+const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), p = (t, a, d) => cl((t - a) / d);
+const out = x => 1 - Math.pow(1 - x, 4), expo = x => x >= 1 ? 1 : 1 - Math.pow(2, -10 * x), io = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const el = (cls, html = "", css = "") => { const e = document.createElement("div"); e.className = cls; e.innerHTML = html; e.style.cssText = css; S.append(e); return e; };
+const LOGO = '<img src="../../assets/logo.png"><i></i>';
+const sweep = (logo, t, a, d) => { const x = p(t, a, d) * 160 - 30;
+  logo.querySelector("i").style.background = x > -30 && x < 130 ? `linear-gradient(105deg, transparent ${x - 14}%, rgba(255,255,255,.75) ${x}%, transparent ${x + 14}%)` : "none"; };
+let draw = () => {};
+
+if (KIND === "intro" && STYLE === "uplift") {
+  const HIT = 1.0, glow = el("", "", "inset:0"), line = el("", "", "left:0;top:536px;height:8px;width:1920px;background:linear-gradient(90deg,transparent,var(--green),var(--yellow),var(--lime),transparent)");
+  const rings = [0, .12].map(() => el("", "", "left:50%;top:50%;border-radius:50%;border:10px solid var(--lime)"));
+  const logo = el("logo", LOGO), dust = [...Array(26)].map((_, i) => el("", "", `border-radius:50%;background:${i % 3 ? "var(--lime)" : "var(--yellow)"}`));
+  const r = i => { const v = Math.sin(i * 127.1 + 3) * 43758.5; return v - Math.floor(v); };
+  draw = t => {
+    const h = p(t, HIT, .9), on = t >= HIT;
+    glow.style.background = `radial-gradient(circle at 50% 50%, rgba(97,215,57,${.05 * p(t, 0, HIT) + (on ? .3 - .16 * out(h) : 0)}), transparent 62%)`;
+    line.style.transform = `scaleX(${on ? 1 + h * .3 : io(p(t, .1, HIT - .1))})`; line.style.opacity = on ? 1 - p(t, HIT, .35) : 1;
+    rings.forEach((g, i) => { const q = p(t, HIT + i * .12, 1.1), d = 500 + 1500 * out(q); g.style.width = g.style.height = d + "px"; g.style.margin = `${-d / 2}px 0 0 ${-d / 2}px`; g.style.opacity = on ? (1 - q) * .8 : 0; g.style.borderWidth = 12 * (1 - q) + 1 + "px"; });
+    logo.style.opacity = on ? p(t, HIT, .1) : 0; logo.style.transform = `scale(${.82 + .18 * expo(p(t, HIT, .8)) + .035 * p(t, HIT, LEN - HIT)})`;
+    sweep(logo, t, HIT + 1, .9);
+    dust.forEach((d, i) => { const q = p(t, HIT + r(i + 50) * .5, 3), z = 5 + 9 * r(i + 9), a = r(i) * 6.283, far = 480 + 560 * r(i + 20);
+      d.style.width = d.style.height = z + "px"; d.style.left = 960 + Math.cos(a) * far * (.55 + .45 * out(q)) + "px"; d.style.top = 540 + Math.sin(a) * far * .62 * (.55 + .45 * out(q)) - 70 * q + "px"; d.style.opacity = on ? Math.sin(Math.PI * q) * .8 : 0; });
+  };
+}
+if (KIND === "intro" && STYLE === "groove") {
+  const W = [["Finance", "#000", "var(--lime)"], ["Life", "var(--lime)", "#000"], ["Business", "var(--yellow)", "#000"]];
+  const ws = W.map(([w, b, c]) => el("word", `<span>${w}</span>`, `background:${b};color:${c}`));
+  const wipe = [["var(--green)", 0], ["#000", .1]].map(([c]) => el("", "", `inset:0;background:${c}`)), logo = el("logo", LOGO);
+  const rule = ["var(--yellow)", "var(--lime)", "var(--green)"].map((c, i) => el("", "", `left:0;width:1920px;height:12px;background:${c};top:${1008 + i * 24}px;transform-origin:0 50%`));
+  draw = t => {
+    ws.forEach((w, i) => { const a = i * BEAT, q = p(t, a, BEAT * .55); w.style.visibility = t >= a ? "visible" : "hidden";
+      w.firstChild.style.transform = `translateY(${(1 - expo(q)) * 220}px) scale(${1.0 + .05 * p(t, a, BEAT * 2)})`; });
+    wipe.forEach((w, i) => { const q = io(p(t, BEAT * 3 + i * .12, .5)); w.style.clipPath = `inset(${(1 - q) * 100}% 0 0 0)`; });
+    const L = BEAT * 4 - .06; logo.style.opacity = p(t, L, .1);
+    logo.style.transform = `translateY(-30px) scale(${(.84 + .16 * expo(p(t, L, .7)) + .03 * p(t, L, LEN - L)) * .98})`; sweep(logo, t, BEAT * 5, .8);
+    rule.forEach((r, i) => r.style.transform = `scaleX(${out(p(t, L + i * .09, .7))})`);
+  };
+}
+if (KIND === "intro" && STYLE === "funk") {
+  const C = ["var(--lime)", "#fff", "var(--green)", "var(--yellow)", "var(--lime)", "#111", "var(--green)"];
+  const bg = el("", "", "inset:0;background:#000"), bars = C.map((c, i) => el("bar", "", `background:${c};top:${-260 + i * 232}px`));
+  const T = ["The", "Green", "Effect"].map((w, i) => el("", w, `left:${[190, 190, 190][i]}px;top:${[70, 350, 690][i]}px;font:400 ${[230, 330, 330][i]}px/1 Anton;text-transform:uppercase;color:${["#fff", "var(--lime)", "#fff"][i]}`));
+  const disc = el("", "", "inset:0;background:var(--lime)"), black = el("", "", "inset:0;background:#000"), logo = el("logo", LOGO);
+  const cor = ["var(--yellow)", "var(--lime)", "var(--green)"].flatMap((c, i) => [0, 1].map(s => [el("bar", "", `background:${c};height:46px;width:1500px;left:${s ? 1290 : -870}px;top:${s ? 950 - i * 74 : 84 + i * 74}px`), s, i]));
+  draw = t => {
+    bars.forEach((b, i) => { const a = i * .035, q = expo(p(t, a, .45)), z = io(p(t, BEAT - .02 + i * .03, .4)), dir = i % 2 ? 1 : -1; b.style.transform = `rotate(-24deg) translateX(${dir * (1 - q) * 3300 - dir * z * 3400}px)`; });
+    T.forEach((w, i) => { const a = BEAT * (1 + i), q = expo(p(t, a, .35)); w.style.opacity = t >= a ? 1 : 0; w.style.transform = `translateX(${(1 - q) * (i % 2 ? 500 : -500)}px) skewX(${(1 - q) * -18}deg)`; });
+    const L = BEAT * 4; [disc, black].forEach((d, i) => d.style.clipPath = `circle(${out(p(t, L - .16 + i * .1, .5)) * 1150}px at 50% 50%)`);
+    logo.style.opacity = p(t, L, .08); logo.style.transform = `rotate(${(1 - expo(p(t, L, .7))) * -9}deg) scale(${.72 + .2 * expo(p(t, L, .7)) + .03 * p(t, L, LEN - L)})`; sweep(logo, t, BEAT * 6, .7);
+    cor.forEach(([b, s, i]) => { const q = expo(p(t, L + .1 + i * .07, .6)); b.style.transform = `rotate(-24deg) translateX(${(s ? 1 : -1) * (1 - q) * 1500}px)`; });
+  };
+}
+if (KIND === "outro") {
+  const deco = STYLE === "uplift" ? [el("", "", "inset:0;background:radial-gradient(circle at 24% 50%, rgba(97,215,57,.2), transparent 55%)")]
+    : STYLE === "groove" ? ["var(--yellow)", "var(--lime)", "var(--green)"].map((c, i) => el("", "", `left:0;width:1920px;height:12px;background:${c};top:${1008 + i * 24}px;transform-origin:0 50%`))
+    : ["var(--yellow)", "var(--lime)", "var(--green)"].map((c, i) => el("bar", "", `background:${c};height:46px;width:1500px;left:1290px;top:${950 - i * 74}px`));
+  const logo = el("logo", LOGO, "left:480px;width:723px;height:640px;margin:-320px 0 0 -362px");
+  const c = el("cta", `<div class="q"></div><div class="how"></div><div class="num"></div><div class="rule"></div><div class="web"></div><div class="foot">Follow the show so you don't miss the next one.</div>`);
+  [".q", ".how", ".num", ".web"].forEach((k, i) => c.querySelector(k).textContent = CTA[i]);
+  const rows = [...c.children];
+  draw = t => {
+    logo.style.opacity = p(t, .05, .25); logo.style.transform = `scale(${.86 + .14 * expo(p(t, .05, .9)) + .02 * p(t, 0, LEN)})`; sweep(logo, t, 1.4, .9);
+    rows.forEach((r, i) => { const q = expo(p(t, .25 + i * BEAT * .5, .6)); r.style.opacity = Math.min(1, q * 1.4); r.style.transform = r.className === "rule" ? `scaleX(${q})` : `translateX(${(1 - q) * 90}px)`; });
+    if (STYLE === "groove") deco.forEach((d, i) => d.style.transform = `scaleX(${out(p(t, .1 + i * .09, .8))})`);
+    if (STYLE === "funk") deco.forEach((d, i) => d.style.transform = `rotate(-24deg) translateX(${(1 - expo(p(t, .1 + i * .07, .7))) * 1500}px)`);
+  };
+}
+const fade = el("", "", ""); fade.id = "fade";
+window.seek = t => { draw(t); fade.style.opacity = KIND === "outro" ? p(t, LEN - .7, .6) : p(t, LEN - .3, .27); };
+seek(0);
+</script>

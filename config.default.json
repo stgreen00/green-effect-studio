@@ -89,8 +89,16 @@
       "box_color": "#000000",
       "top_margin_pct": 11
     },
-    "style": "clean"
+    "style": "clean",
+    "extra_sizes": ["feed", "square"]
   },
+  "intro": {
+    "style": "none"
+  },
+  "content_pack": {
+    "make": true
+  },
+  "recording_check": true,
   "deliver": {
     "copy_to_workdrive": true,
     "workdrive_folder": "",

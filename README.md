@@ -63,11 +63,14 @@ The first time, macOS may ask to allow notifications or file access. Click **All
 | `Podcast Audio.mp3` | Apple Podcasts and Spotify |
 | `Captions.srt` | Upload to YouTube as closed captions |
 | `Shorts/` | Vertical clips, about 1 per 3 minutes of episode (5–15), best first |
+| `Shorts/Portrait 4x5/`, `Shorts/Square 1x1/` | The same shorts, reframed for Instagram, Facebook and LinkedIn feeds |
+| `Content Pack.html` | A blog post, a newsletter blurb and an email about the episode, each with a **Copy** button |
 | `Show Notes.md` | Titles, description, chapters, tags, a post caption for each short, and the transcript |
 
 ## Updates
 - **Updates install themselves.** Each time you drop a video, the app checks GitHub for a newer version, installs it and then runs your episode. When that happens you'll see a notification saying "Updated to version …".
 - **What stays untouched:** your settings (`config.json`), your Claude sign-in, your logs and your videos.
+- **1.12:** a recording check (warns you early about distorted, noisy or echoey sound), shorts in three sizes, a content pack, and an optional intro and outro with music.
 - **1.9:** the first video after this update moves your older `<video name> - Studio` folders (and their recordings) into Movies › Green Effect Episodes.
 - **1.11.1:** episodes keep the recording's real name, a Rename… button in the Episodes tab, your original recording stays where it was, and the Progress page's Earlier list has an × on each row and **Clear history**.
 - **1.11:** new episodes go to WorkDrive. The separate "Green Effect - Shorts to review" copy stopped (everything is in the episode folder now); delete that old folder in WorkDrive whenever you like.
