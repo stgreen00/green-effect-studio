@@ -171,7 +171,7 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - Untested on a real Mac: three videotoolbox encodes at once, copy buttons in Safari.
 
 ## 1.13.0 (22 Dec 2026): Finish tab (thumbnails, ums, own shorts, before-you-post check)
-- He picked 1-4 from the second top-10 list, built on a branch. **Not released until he says go.** He hadn't tried 1.12 on his Mac yet either.
+- He picked 1-4 from the second top-10 list, built on a branch, then released on his go-ahead the same day. He hadn't run 1.12 on his Mac yet, so his first run tests 1.12 and 1.13 together. If it misbehaves, the way back is the 1.12.0 code with a higher `VERSION`.
 - **Page** `/finish?id=<episode id>`: `GET /api/finish` runs `finish.py info`. Quick actions (`flag`, `sample`, `thumb`) answer directly; slow ones (`cuts`, `ask`, `short`) run as `JOBS` in `progress.py`, polled at `/api/finish/jobs`. `apply` starts `run.sh` with `--tighten`. Refused (409) while the episode is being made. The client sends ids, never paths. Logs: `logs/finish-<action>.log`.
 - **Data files** (Studio data + `.work`; `Episode.write` writes both): `review.json`, `thumbs.json`, `tighten.json`, `own.json`.
 - **Times:** everything is stored in recording time. `tighten.new_time(t, cuts) + intro` gives the time in the finished episode (`intro` is kept in episode.json).
