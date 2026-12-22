@@ -93,7 +93,7 @@
     "extra_sizes": ["feed", "square"]
   },
   "intro": {
-    "style": "none"
+    "style": "groove"
   },
   "content_pack": {
     "make": true

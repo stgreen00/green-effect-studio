@@ -70,7 +70,7 @@ The first time, macOS may ask to allow notifications or file access. Click **All
 ## Updates
 - **Updates install themselves.** Each time you drop a video, the app checks GitHub for a newer version, installs it and then runs your episode. When that happens you'll see a notification saying "Updated to version …".
 - **What stays untouched:** your settings (`config.json`), your Claude sign-in, your logs and your videos.
-- **1.12:** a recording check (warns you early about distorted, noisy or echoey sound), shorts in three sizes, a content pack, and an optional intro and outro with music.
+- **1.12:** a recording check (warns you early about distorted, noisy or echoey sound), shorts in three sizes, a content pack, and an intro and outro with music on the full episode and the MP3.
 - **1.9:** the first video after this update moves your older `<video name> - Studio` folders (and their recordings) into Movies › Green Effect Episodes.
 - **1.11.1:** episodes keep the recording's real name, a Rename… button in the Episodes tab, your original recording stays where it was, and the Progress page's Earlier list has an × on each row and **Clear history**.
 - **1.11:** new episodes go to WorkDrive. The separate "Green Effect - Shorts to review" copy stopped (everything is in the episode folder now); delete that old folder in WorkDrive whenever you like.
