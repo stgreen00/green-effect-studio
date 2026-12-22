@@ -65,11 +65,14 @@ class Pack:
         self.thread: threading.Thread | None = None
         self.log = print
 
-    def save(self, path: Path, stem: str) -> bool:
-        """Wait for Claude if it's still writing, then make the page. False if there's nothing to save."""
+    def wait(self) -> dict | None:
         if self.thread:
             self.thread.join(1900)
-        if not self.data:
+        return self.data
+
+    def save(self, path: Path, stem: str) -> bool:
+        """Wait for Claude if it's still writing, then make the page. False if there's nothing to save."""
+        if not self.wait():
             self.log(f"No content pack this time ({self.error or 'Claude took too long'}). "
                      "Remake the episode to try again; everything else is ready.")
             return False

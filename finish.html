@@ -75,7 +75,31 @@ a.in { color: var(--lime); font-weight: 700; }
 dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; padding: 16px; max-width: min(760px, 94vw); width: 100%; }
 dialog::backdrop { background: rgba(0,0,0,.75); }
 dialog video { width: 100%; max-height: 62vh; border-radius: 10px; background: #000; display: block; margin: 10px 0; }
-@media (max-width: 760px) { .th { grid-template-columns: 1fr; } .cut { grid-template-columns: 26px 46px minmax(0,1fr); } .cut .bt { grid-column: 3; } }
+.tx { max-height: 380px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; margin: 12px 0; padding: 4px 16px 12px; }
+.tx p { margin: 12px 0; line-height: 1.95; color: var(--ink2); }
+.tx small { color: var(--ink3); font-variant-numeric: tabular-nums; margin-right: 8px; }
+.w { cursor: pointer; padding: 3px 2px; border-radius: 4px; }
+.w:hover { background: #2c3323; }
+.w.out { color: #ff9a90; background: var(--cut); text-decoration: line-through; }
+.w.sel { background: var(--lime); color: #0b1205; text-decoration: none; }
+.w.cur { outline: 2px solid var(--yellow); }
+.tx ins, .new { text-decoration: none; color: var(--lime); font-weight: 700; }
+.pick { border: 1px solid var(--lime); border-radius: 12px; padding: 14px 16px; margin: 12px 0; }
+.item { border-top: 1px solid var(--line); padding: 14px 0; }
+.item p { overflow-wrap: anywhere; } .item del { color: #ff9a90; }
+.sect { margin-top: 22px; }
+.sect label { display: block; font-size: 13px; font-weight: 700; color: var(--ink3); margin: 0 0 4px; }
+ol.steps { margin: 10px 0; padding-left: 1.3em; } ol.steps li { margin: 6px 0; }
+input[type=file] { font: 600 14px "Montserrat", sans-serif; color: var(--ink2); max-width: 100%; }
+input[type=file]::file-selector-button { font: 700 14px "Montserrat", sans-serif; min-height: 44px; padding: 0 16px; border-radius: 99px; border: 0; background: var(--lime); color: #0b1205; margin-right: 12px; cursor: pointer; }
+.prow { display: grid; grid-template-columns: minmax(0,260px) minmax(0,1fr); gap: 8px 16px; border-top: 1px solid var(--line); padding: 12px 0; align-items: center; }
+.prow b { overflow-wrap: anywhere; font-size: 14px; }
+.chip { min-height: 38px; padding: 0 13px; font-size: 13px; color: var(--ink3); }
+.chip[aria-pressed=true] { background: var(--lime); border-color: var(--lime); color: #0b1205; }
+#dock { position: sticky; bottom: 12px; z-index: 5; }
+.dock { background: #1b2114; border: 1px solid var(--lime); border-radius: 16px; padding: 14px 18px; box-shadow: 0 8px 30px #000; }
+section[id] { scroll-margin-top: 12px; }
+@media (max-width: 760px) { .prow { grid-template-columns: 1fr; } #dock { bottom: 6px; } .dock { padding: 12px; } .th { grid-template-columns: 1fr; } .cut { grid-template-columns: 26px 46px minmax(0,1fr); } .cut .bt { grid-column: 3; } }
 </style>
 </head>
 <body>
@@ -98,6 +122,8 @@ const mmss = t => { t = Math.round(t || 0); return Math.floor(t / 60) + ":" + St
 const secs = t => t < 60 ? `${Math.round(t)} seconds` : `${Math.floor(t / 60)} min ${Math.round(t % 60)} sec`;
 const many = (n, one, more) => `${n} ${n === 1 ? one : more || one + "s"}`;
 let D = null, ticks = new Set(), msg = {}, timer = 0, asked = "", drafts = {};
+let T9 = null, sel = null, fixing = false, cutAsk = "", cur = 0, find = "", picking = {}, editPlaces = false, sending = null;   // T9: the transcript
+const FIX = 300000, small = c => c.k === "um" || c.k === "pause";
 
 async function post(what, q, extra) {
   const r = await fetch("/api/finish/" + what, { method: "POST", headers: { "Content-Type": "application/json", "X-GES": "1" }, body: JSON.stringify({ id: D.id, q: q || {}, ...extra }) });
@@ -111,12 +137,26 @@ async function load(id, keep) {
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || "Couldn't load the episode.");
     D = d; window.__finish = D;
-    if (D.tighten && !keep) ticks = new Set(D.tighten.cuts.filter(c => D.tighten.applied && c.k !== "line" ? c.in : c.on).map(c => c.id));
+    if (D.tighten) {
+      if (!keep) ticks = new Set(D.tighten.cuts.filter(c => small(c) && (D.tighten.applied ? c.in : c.on)).map(c => c.id));
+      else ticks = new Set([...ticks].filter(i => D.tighten.cuts.some(c => c.id === i && small(c))));
+      for (const c of D.tighten.cuts) if (!small(c) && c.on) ticks.add(c.id);          // parts and lines: saved as he goes
+      for (const f of D.fixes) if (f.on) ticks.add(FIX + f.id);
+    }
     history.replaceState(null, "", "/finish?id=" + D.id + location.hash);
     render(); watch();
+    if (D.words && (!T9 || T9.id !== D.id || !keep)) transcript(D.id);
   } catch (e) {
     $("#main").innerHTML = `<section class="card empty"><h2>Finish</h2><p>${esc(e.message)}</p><p><a class="lb" href="/episodes">Go to Episodes</a></p></section>`;
   }
+}
+
+async function transcript(id) {
+  try {
+    const d = await (await fetch("/api/finish/words?id=" + id, { cache: "no-store" })).json();
+    if (D.id !== id || !d.words) return;
+    T9 = { id, ...d }; render();
+  } catch (_) {}
 }
 
 // The slow jobs run in the background; ask how they're doing until they're done
@@ -125,13 +165,14 @@ function watch() {
   const live = Object.values(D.jobs || {}).some(j => j.state === "running");
   if (live) timer = setTimeout(async () => {
     try { D.jobs = (await (await fetch("/api/finish/jobs?id=" + D.id, { cache: "no-store" })).json()).jobs; } catch (_) { return watch(); }
-    const done = ["cuts", "short"].filter(w => D.jobs[w] && D.jobs[w].state === "done");
+    const done = ["cuts", "short", "clip"].filter(w => D.jobs[w] && D.jobs[w].state === "done");
     if (done.length) {
       if (done.includes("cuts")) msg.cuts = ["ok", D.jobs.cuts.result.count ? "" : "No ums or long pauses found."];
       if (done.includes("short")) { const s = D.jobs.short.result; msg.own = ["ok", `Made: ${s.file.slice(0, -4)} (${Math.round(s.length)} seconds), in every size.`, s.n]; await forget("ask"); }
       for (const w of done) await forget(w);
-      const sel = new Set(ticks); await load(D.id, !done.includes("cuts"));
-      if (done.includes("cuts")) { ticks = new Set([...sel, ...D.tighten.cuts.filter(c => c.on).map(c => c.id)]); render(); }
+      const was = new Set(ticks); await load(D.id, !done.includes("cuts"));
+      if (done.includes("cuts")) { ticks = new Set([...was, ...D.tighten.cuts.filter(c => c.on).map(c => c.id)]); render(); }
+      if (done.includes("clip")) { sel = null; fixing = false; msg.part = ["ok", "Your new recording is in. Listen to it in place, then press “Use it”."]; render(); const el = $("#fixes"); if (el) el.scrollIntoView({ block: "center" }); }
     } else { paintJobs(); watch(); }
   }, 1200);
   else if (D.making) timer = setTimeout(() => load(D.id, true), 5000);
@@ -159,18 +200,25 @@ const say = k => msg[k] && msg[k][1] ? `<p class="msg ${msg[k][0]}" role="status
 const off = c => c || D.making || D.busy || running() || !D.video ? "disabled" : "";
 
 function render() {
+  const at = {}; for (const k of ["#tx", ".cuts"]) if ($(k)) at[k] = $(k).scrollTop;
+  draw();
+  for (const k in at) if ($(k)) $(k).scrollTop = at[k];
+}
+function draw() {
   const picker = D.episodes.length > 1 ? `<div><label class="sub" for="epsel">Episode</label> <select id="epsel">${D.episodes.map(e => `<option value="${e.id}"${e.id === D.id ? " selected" : ""}>${esc(e.name)}</option>`).join("")}</select></div>` : "";
   if (D.error) { $("#main").innerHTML = `<section class="card"><div class="row"><div class="sp"><h2>Finish</h2><p>${esc(D.name)}: ${esc(D.error)}</p></div>${picker}</div></section>`; wire(); return; }
-  const f = D.review.flags.filter(x => !x.ok && !x.gone && !x.cut).length, t = D.tighten;
+  const f = D.review.flags.filter(x => !x.ok && !x.gone && !x.cut && !x.said && !x.again).length, t = D.tighten;
   $("#main").innerHTML = `
   <section class="card"><div class="row"><div class="sp"><h2>Finish</h2><p class="sub">${esc(D.name)}: the last touches before you post.</p></div>${picker}</div>
     ${D.making ? '<p class="note">This episode is being made right now. The buttons work again when it\'s done (see Progress).</p>' : D.busy ? '<p class="note">Another video is being made right now. Some buttons wait until it\'s done.</p>' : ""}
     ${D.video ? "" : '<p class="note">This episode\'s recording isn\'t there any more, so nothing new can be made from it.</p>'}
     <nav class="jump"><a href="#check">Before you post<small>${!D.review.done ? "Not checked yet" : f ? many(f, "line") + " to look at" : "Nothing to look at"}</small></a>
       <a href="#thumbs">Thumbnails<small>${D.thumbs.length ? D.thumbs.length + " to pick from" : "Not made yet"}</small></a>
-      <a href="#tighten">Ums and pauses<small>${t.applied ? secs(t.saved) + " taken out" : t.found ? many(t.cuts.length, "cut") + " to go over" : "Not looked for yet"}</small></a>
-      <a href="#own">Your own short<small>${D.own.length ? many(D.own.length, "made", "made") : "Ask for any part"}</small></a></nav></section>
-  ${checkHTML()}${thumbsHTML()}${tightHTML()}${ownHTML()}`;
+      <a href="#part">Cut or fix a part<small>${partSmall()}</small></a>
+      <a href="#tighten">Ums and pauses<small>${t.cuts.some(c => small(c) && c.in) ? many(t.cuts.filter(c => small(c) && c.in).length, "cut") + " made" : t.found ? many(t.cuts.filter(small).length, "cut") + " to go over" : "Not looked for yet"}</small></a>
+      <a href="#own">Your own short<small>${D.own.length ? many(D.own.length, "made", "made") : "Ask for any part"}</small></a>
+      <a href="#posted">Posted<small>${postedSmall()}</small></a></nav></section>
+  ${checkHTML()}${thumbsHTML()}${partHTML()}${tightHTML()}${ownHTML()}${postedHTML()}<div id="dock">${dockHTML()}</div>`;
   wire();
 }
 
@@ -180,13 +228,14 @@ function checkHTML() {
   ${!R.done ? '<p class="sub">This episode was made before this check existed (or it didn\'t work that time). Remake it on the Episodes tab to get it.</p>'
     : !R.flags.length ? '<p class="msg ok">Nothing to look at.</p><p class="sub">No promises, client details or odd numbers stood out.</p>'
     : '<p class="sub">Lines worth a second look. Nothing is changed unless you say so.</p>' + R.flags.map(f => `
-    <div class="flag${f.ok || f.gone ? " done" : ""}"><span class="tag">${esc(f.label)} · ${mmss(f.at)}</span>
+    <div class="flag${f.ok || f.gone || f.said ? " done" : ""}"><span class="tag">${esc(f.label)} · ${mmss(f.at)}</span>
       <p class="quote">“${esc(f.quote)}”</p><p class="why"><b>Why:</b> ${esc(f.why)}</p><p class="why"><b>Idea:</b> ${esc(f.fix)}</p>
-      ${f.gone ? '<p class="msg ok">Taken out of the episode.</p>' : f.cut ? '<p class="msg">Added to your cuts. Press “Make the episode again” below to take it out.</p>' : ""}
-      ${f.shorts.length ? `<p class="why">It's also in ${f.shorts.map(n => `<a class="in" href="/trim?id=${D.id}&n=${n}">short ${n}</a>`).join(", ")}: trim it there.</p>` : ""}
+      ${f.gone ? (D.tighten.cuts.some(c => c.id === 100000 + f.id && !ticks.has(c.id)) ? '<p class="msg">Comes back when you make the episode again.</p>' : '<p class="msg ok">Taken out of the episode. You can put it back under “Cut or fix a part”.</p>') : f.said ? '<p class="msg ok">You said this line again. The new one is in the episode.</p>' : f.cut ? '<p class="msg">Added to your cuts. Press “Make the episode again” at the bottom to take it out.</p>' : f.again ? '<p class="msg">Your new line goes in when you press “Make the episode again” at the bottom.</p>' : ""}
+      ${f.shorts.length ? `<p class="why">It's also in ${f.shorts.map(n => `<a class="in" href="/trim?id=${D.id}&n=${n}">short ${n}</a>`).join(", ")}: ${f.said || f.again ? "a line you say again changes there too." : "trim it there, or say the line again to change it everywhere."}</p>` : ""}
       <div class="row" style="margin-top:10px"><button data-act="hear" data-n="${f.id}" ${D.video ? "" : "disabled"}>▶ Hear it</button>
         ${f.gone ? "" : `<button data-act="leave" data-n="${f.id}" data-v="${f.cut ? 0 : 1}" ${off()}>${f.cut ? "Keep it in the episode" : "Cut it from the episode"}</button>`}
-        ${f.gone || f.cut ? "" : `<button data-act="fine" data-n="${f.id}" data-v="${f.ok ? 0 : 1}">${f.ok ? "Look at it again" : "Fine as it is"}</button>`}</div></div>`).join("")}
+        ${f.gone || f.cut || f.said || f.again ? "" : `<button data-act="again" data-s="${f.s}" data-e="${f.e}" ${off(!T9)}>Say it again</button>`}
+        ${f.gone || f.cut || f.said || f.again ? "" : `<button data-act="fine" data-n="${f.id}" data-v="${f.ok ? 0 : 1}">${f.ok ? "Look at it again" : "Fine as it is"}</button>`}</div></div>`).join("")}
   ${say("check")}<p class="sub" style="margin-top:14px">A second pair of eyes, not legal or compliance advice.</p></section>`;
 }
 
@@ -203,28 +252,98 @@ function thumbsHTML() {
   ${say("thumbs")}</section>`;
 }
 
+// ── Cut or fix a part ──
+const mid = i => (T9.words[i][1] + T9.words[i][2]) / 2;
+const text = (a, b) => T9.words.slice(a, b + 1).map(w => w[0]).join(" ");
+const short = s => { const w = words(s); return w.length > 40 ? w.slice(0, 18).join(" ") + " … " + w.slice(-14).join(" ") : s; };
+const within = (s, e) => { const at = T9.words.map((_, i) => i).filter(i => s <= mid(i) && mid(i) <= e); return at.length ? { a: at[0], b: at[at.length - 1] } : null; };
+const partsOn = () => D.tighten.cuts.filter(c => !small(c));
+function partSmall() {
+  const p = partsOn().filter(c => c.in).length, f = D.fixes.filter(x => x.in).length;
+  return p || f ? [p && many(p, "part") + " cut", f && many(f, "line") + " said again"].filter(Boolean).join(", ") : "Click the words";
+}
+function txHTML() {
+  if (!T9 || T9.id !== D.id) return '<p class="sub">Loading the transcript…</p>';
+  const out = partsOn().filter(c => ticks.has(c.id)).map(c => [c.s, c.e]), fx = fixesOn();
+  const gone = i => out.some(([s, e]) => s <= mid(i) && mid(i) <= e), old = i => fx.find(f => f.s <= mid(i) && mid(i) <= f.e);
+  return `<div class="tx" id="tx" tabindex="0" role="group" aria-label="What you said. Arrow keys move, Enter picks a word.">${T9.paras.map(([n, at], k) => {
+    const end = k + 1 < T9.paras.length ? T9.paras[k + 1][0] : T9.words.length; let h = "";
+    for (let i = n; i < end; i++) { const f = old(i); h += `<span class="w${f || gone(i) ? " out" : ""}" data-w="${i}">${esc(T9.words[i][0])}</span> `; if (f && (i + 1 >= T9.words.length || old(i + 1) !== f)) h += `<ins>${esc(f.new)}</ins> `; }
+    return `<p><small>${mmss(at)}</small>${h}</p>`; }).join("")}</div>`;
+}
+function pickHTML() {
+  if (!T9 || !sel) return '<p class="sub">Click the first word, then the last word.</p>';
+  const { a, b } = sel, len = T9.words[b][2] - T9.words[a][1];
+  if (sel.half) return `<p><b>Starts at “${esc(T9.words[a][0])}”.</b> Now click the last word. For one word, click it again.</p><div class="row"><button data-act="clear">Clear</button></div>`;
+  return `<p>“${esc(short(text(a, b)))}”</p><p class="sub">${len < 10 ? len.toFixed(1) + " seconds" : secs(len)}</p>
+  ${fixing ? `<ol class="steps"><li>Sit where you sat, with the same mic, camera and shirt.</li><li>Record a short video in QuickTime, like your episodes. Wait a second, say <b>just this line</b> the way you want it, wait a second, stop.</li><li>Slipped up? Pause and say it again: the last one counts.</li><li>Pick that recording here.</li></ol>
+    <div class="row"><input type="file" id="clip" accept="video/*,.mov,.mp4,.m4v,.mkv" aria-label="Your new recording" ${off(sending)}><button data-act="nofix">Back</button></div>
+    ${sending ? `<p class="sub">Getting the file… <span id="up">${sending}</span></p>` : ""}`
+  : `<div class="row"><button data-act="hearsel" ${D.video ? "" : "disabled"}>▶ Hear it</button><button class="pri" data-act="cutsel" ${off()}>Cut it</button><button data-act="fixsel" ${off(len > 120)}>Say it again</button><button data-act="clear">Clear</button></div>`}`;
+}
+function partHTML() {
+  const j = (D.jobs || {}).askcut, r = j && j.state === "done" ? j.result : null, dis = off();
+  const ps = partsOn().filter(c => ticks.has(c.id) || c.in);
+  const isCut = m => T9 && partsOn().some(c => ticks.has(c.id) && c.s <= mid(m.a) && c.e >= mid(m.b));
+  const again = !same();
+  return `<section class="card" id="part"><h2>Cut or fix a part</h2>
+  <p class="sub">Take out any part of the full episode, or record one line again and drop it in.</p>
+  <div class="sect ask"><label for="cutask">Tell Claude what to cut</label>
+    <textarea id="cutask" rows="2" maxlength="400" placeholder="The part where I lost my place and started over">${esc(cutAsk || (r ? r.request : ""))}</textarea>
+    <div class="row" style="margin-top:10px"><button data-act="askcut" ${D.making || running() ? "disabled" : ""}>Find it</button><span class="sub">You hear it before anything is cut.</span></div>
+    ${jobHTML("askcut", "Claude is looking through the episode", "Usually under a minute.")}
+    ${r ? (r.parts.length ? r.parts.map((m, i) => `<div class="match"><p class="sub">${mmss(m.at)} · ${secs(m.length)} · ${esc(m.why)}</p><p>${esc(short(m.text))}</p>
+      <div class="row"><button data-act="hearask" data-n="${i}" ${D.video ? "" : "disabled"}>▶ Hear it</button>${isCut(m) ? '<span class="msg ok" style="margin:0">On your list</span>' : `<button class="pri" data-act="cutasked" data-n="${i}" ${dis}>Cut this</button>`}</div></div>`).join("") : '<p class="msg">Nothing in this episode matches that. Try other words.</p>') : ""}</div>
+  <div class="sect"><label for="jump">Or click it in what you said</label><input type="text" id="jump" placeholder="Type a word and press Enter to jump to it" value="${esc(find)}">${txHTML()}<div class="pick" id="pick">${pickHTML()}</div></div>
+  ${jobHTML("clip", "Working on your new recording", "A minute or two.")}${say("part")}
+  ${ps.length ? `<div class="sect"><h3>Parts cut</h3>${ps.map(c => { const on = ticks.has(c.id); return `<div class="item"><p><span class="tag">${mmss(c.at)} · ${secs(c.e - c.s)}</span></p><p>…${esc(c.before)} <del>${esc(c.say)}</del> ${esc(c.after)}…</p>
+    ${on && !c.in ? '<p class="sub">Not in the episode yet.</p>' : !on ? '<p class="sub">Comes back when you make the episode again.</p>' : '<p class="sub">Out of the episode.</p>'}
+    <div class="row"><button data-act="play1" data-c="${c.id}" data-v="1" ${D.video ? "" : "disabled"}>▶ Hear the cut</button><button data-act="${c.k === "line" ? "leave" : "part"}" data-n="${c.k === "line" ? c.id - 100000 : c.id}" data-v="${on ? 0 : 1}" ${dis}>${on ? "Put it back" : "Cut it after all"}</button></div></div>`; }).join("")}</div>` : ""}
+  ${D.fixes.length ? `<div class="sect" id="fixes"><h3>Lines said again</h3>${D.fixes.map(f => { const on = f.on, p = picking[f.id]; return `<div class="item"><p><span class="tag">${mmss(f.at)}</span></p><p>Before: <del>${esc(short(f.old))}</del></p><p>Now: <span class="new">${esc(short(f.new))}</span></p>
+    <p class="sub">${on && covered(f) ? "Not used: this line is in a part you cut." : on ? (f.in ? "In the episode, and in every short that has this line." : "Goes in when you make the episode again.") : f.was ? "The old line comes back when you make the episode again." : "Not used yet."}</p>
+    ${p ? `<p>Click the first word to keep, then the last:</p><p class="tx" style="max-height:200px">${f.heard.map((w, i) => `<span class="w${p.a !== undefined ? (i === p.a ? " sel" : "") : i >= f.a && i <= f.b ? " sel" : ""}" tabindex="0" role="button" data-act="keepw" data-n="${f.id}" data-i="${i}">${esc(w)}</span>`).join(" ")}</p>` : ""}
+    <div class="row"><button data-act="hearfix" data-n="${f.id}" ${D.video ? "" : "disabled"}>▶ Hear it in place</button><button class="${on ? "" : "pri"}" data-act="take" data-n="${f.id}" data-v="${on ? 0 : 1}" ${dis}>${on ? "Use the old line" : "Use it"}</button>
+      <button data-act="somew" data-n="${f.id}" ${dis}>${p ? "Done" : "Use only some words"}</button><button data-act="again" data-s="${f.s}" data-e="${f.e}" ${off(!T9)}>Record it again</button>${f.was ? "" : `<button data-act="dropfix" data-n="${f.id}" ${dis}>Remove</button>`}</div></div>`; }).join("")}</div>` : ""}
+  </section>`;
+}
+
+// ── What changes when he makes the episode again ──
 const chosen = () => D.tighten.cuts.filter(c => ticks.has(c.id));
+const covered = f => chosen().some(c => c.s <= f.s + 0.05 && c.e >= f.e - 0.05);      // cut anyway: the new line isn't used
+const fixesOn = () => D.fixes.filter(f => ticks.has(FIX + f.id) && !covered(f));
 function unionLen(cs) { let end = -1, sum = 0; for (const c of [...cs].sort((a, b) => a.s - b.s)) { const s = Math.max(c.s, end); if (c.e > s) { sum += c.e - s; end = c.e; } } return sum; }
 function sumHTML() {
-  const cs = chosen(), n = k => cs.filter(c => c.k === k).length, parts = [];
-  if (n("um")) parts.push(many(n("um"), "um")); if (n("pause")) parts.push(many(n("pause"), "long pause")); if (n("line")) parts.push(many(n("line"), "line"));
-  return cs.length ? `${parts.join(", ")} ticked: <b>${secs(unionLen(cs))} shorter</b>` : "Nothing ticked.";
+  const cs = chosen(), fx = fixesOn(), n = f => cs.filter(f).length, parts = [];
+  if (n(c => c.k === "um")) parts.push(many(n(c => c.k === "um"), "um")); if (n(c => c.k === "pause")) parts.push(many(n(c => c.k === "pause"), "long pause"));
+  if (n(c => !small(c))) parts.push(many(n(c => !small(c)), "part") + " cut"); if (fx.length) parts.push(many(fx.length, "line") + " said again");
+  const d = unionLen([...cs, ...fx]) - fx.reduce((x, f) => x + f.len, 0);
+  return parts.length ? `${parts.join(", ")}: <b>${Math.abs(d) < 0.5 ? "same length" : secs(Math.abs(d)) + (d > 0 ? " shorter" : " longer")}</b>` : "Everything goes back to how you recorded it.";
 }
-const same = () => D.tighten.cuts.every(c => ticks.has(c.id) === c.in);
+const replaced = c => fixesOn().some(f => f.s <= c.s + 0.05 && f.e >= c.e - 0.05);        // inside a line he said again: nothing left to cut
+const same = () => D.tighten.cuts.every(c => ticks.has(c.id) === c.in || (ticks.has(c.id) && replaced(c))) && D.fixes.every(f => ticks.has(FIX + f.id) ? f.in || covered(f) : !f.was);
+const dockHTML = () => same() ? "" : `<div class="dock"><p class="sum" style="margin-top:0">${sumHTML()}</p><div class="row"><button data-act="sample" ${D.video && ticks.size ? "" : "disabled"}>▶ Play a sample</button><button class="pri" data-act="apply" ${off()}>Make the episode again</button></div>${say("dock")}</div>`;
 function tightHTML() {
-  const T = D.tighten, dis = off();
-  const rows = T.cuts.map(c => `<div class="cut"><input type="checkbox" data-c="${c.id}" ${ticks.has(c.id) ? "checked" : ""} aria-label="Cut ${esc(c.say)} at ${mmss(c.at)}">
+  const T = D.tighten, dis = off(), cs = T.cuts.filter(small);
+  const rows = cs.map(c => `<div class="cut"><input type="checkbox" data-c="${c.id}" ${ticks.has(c.id) ? "checked" : ""} aria-label="Cut ${esc(c.say)} at ${mmss(c.at)}">
     <span class="t">${mmss(c.at)}</span><span class="say">…${esc(c.before)} <del>${c.k === "pause" ? esc(c.say) + " of silence" : esc(c.say)}</del> ${esc(c.after)}…${c.close ? " <i>Runs into the next word: listen first</i>" : ""}</span>
     <span class="row bt"><button data-act="play1" data-c="${c.id}" data-v="0" ${D.video ? "" : "disabled"}>▶ Before</button><button data-act="play1" data-c="${c.id}" data-v="1" ${D.video ? "" : "disabled"}>▶ After</button></span></div>`).join("");
   return `<section class="card" id="tighten"><h2>Ums and long pauses</h2>
   <p class="sub">For the full episode. Each cut makes a small jump in the picture, so listen to the sample before you decide.</p>
-  ${T.applied ? `<p class="msg ok">Your episode is ${secs(T.saved)} shorter now.</p>` : ""}
-  ${T.cuts.length ? `<div class="row" style="margin-top:12px"><button data-act="all">Tick all</button><button data-act="none">Untick all</button></div><div class="cuts">${rows}</div><p class="sum" id="sum">${sumHTML()}</p>
-  <div class="row" style="margin-top:12px"><button data-act="sample" ${D.video ? "" : "disabled"}>▶ Play a half-minute sample</button>
-    <button class="pri" id="applyb" data-act="apply" ${off(same())}>Make the episode again</button></div>
-  <p class="help sub">Replaces both full episodes, the MP3 and the captions file, and moves the chapter times. Your recording and your shorts stay as they are. Untick everything and press it again to put it all back.</p>` : ""}
-  ${T.found ? "" : `<div class="row" style="margin-top:12px"><button class="${T.cuts.length ? "" : "pri"}" data-act="find" ${dis}>Find ums and long pauses</button></div>`}
+  ${T.applied && T.saved > 0.5 ? `<p class="msg ok">Your episode is ${secs(T.saved)} shorter now, all changes counted.</p>` : ""}
+  ${cs.length ? `<div class="row" style="margin-top:12px"><button data-act="all">Tick all</button><button data-act="none">Untick all</button></div><div class="cuts">${rows}</div>
+  <p class="help sub">Untick something and make the episode again to put it back.</p>` : ""}
+  ${T.found ? "" : `<div class="row" style="margin-top:12px"><button class="pri" data-act="find" ${dis}>Find ums and long pauses</button></div>`}
   ${jobHTML("cuts", "Listening for ums", "This takes a few minutes for a long episode.")}${say("cuts")}</section>`;
+}
+
+// ── Posted ──
+const postedSmall = () => { const s = D.posted.rows.slice(1), n = s.filter(r => Object.keys(r.on).length).length; return s.length ? `${n} of ${many(s.length, "short")}` : "Keep track"; };
+function postedHTML() {
+  const P = D.posted, day = t => new Date(t * 1000).toLocaleDateString("en-CA", { month: "short", day: "numeric" });
+  return `<section class="card" id="posted"><h2>Posted</h2><p class="sub">Tick where each one has gone. This only keeps track: nothing is posted from here.</p>
+  ${P.rows.map((r, i) => { const list = P.places[i ? "shorts" : "episode"]; return `<div class="prow"><b>${esc(r.name)}</b><div class="row">${[...list, ...Object.keys(r.on).filter(p => !list.includes(p))].map(p => `<button class="chip" data-act="mark" data-n="${i}" data-p="${esc(p)}" aria-pressed="${!!r.on[p]}">${r.on[p] ? `✓ ${esc(p)} · ${day(r.on[p])}` : esc(p)}</button>`).join("")}</div></div>`; }).join("")}
+  ${editPlaces ? `<div class="sect"><label for="pe">Places for the full episode (commas between)</label><input type="text" id="pe" value="${esc(P.places.episode.join(", "))}"><label for="ps" style="margin-top:12px">Places for shorts</label><input type="text" id="ps" value="${esc(P.places.shorts.join(", "))}">
+    <div class="row" style="margin-top:10px"><button class="pri" data-act="saveplaces">Save the list</button><button data-act="places">Cancel</button></div></div>` : '<div class="row" style="margin-top:12px"><button data-act="places">Change the places</button></div>'}${say("posted")}</section>`;
 }
 
 function ownHTML() {
@@ -240,8 +359,29 @@ function ownHTML() {
   ${msg.own && msg.own[2] ? `<p><a class="in" href="/trim?id=${D.id}&n=${msg.own[2]}">Watch or trim it</a></p>` : ""}</section>`;
 }
 
+function paintSel() {
+  document.querySelectorAll("#tx .w").forEach(w => { const i = +w.dataset.w; w.classList.toggle("sel", !!sel && i >= sel.a && i <= sel.b); w.classList.toggle("cur", document.activeElement === $("#tx") && i === cur); });
+}
+const show = (i, block) => { const w = document.querySelector(`#tx [data-w="${i}"]`); if (w) { const b = $("#tx"); if (block || w.offsetTop < b.scrollTop + b.offsetTop || w.offsetTop > b.scrollTop + b.offsetTop + b.clientHeight - 40) b.scrollTop = w.offsetTop - b.offsetTop - b.clientHeight / 3; } };
+function pickWord(i) {
+  cur = i; fixing = false;
+  if (sel && sel.half) sel = { a: Math.min(sel.a, i), b: Math.max(sel.a, i) }; else sel = { a: i, b: i, half: true };
+  paintSel(); $("#pick").innerHTML = pickHTML();
+}
+function sendClip(file) {
+  const id = D.id, x = new XMLHttpRequest(), q = new URLSearchParams({ id, a: sel.a, b: sel.b, name: file.name });
+  delete msg.part; sending = "0%"; render();
+  const bad = m => { sending = null; msg.part = ["bad", m]; if (D.id === id) render(); };
+  x.open("POST", "/api/finish/clip?" + q); x.setRequestHeader("X-GES", "1"); x.setRequestHeader("Content-Type", "application/octet-stream");
+  x.upload.onprogress = e => { if (e.lengthComputable) { sending = Math.round(100 * e.loaded / e.total) + "%"; if ($("#up")) $("#up").textContent = sending; } };
+  x.onerror = () => bad("The file didn't arrive. Try again.");
+  x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch (_) {} if (x.status !== 200 || d.error) return bad(d.error || "Something went wrong."); sending = null; if (D.id !== id) return; D.jobs = { ...D.jobs, clip: { state: "running", p: null, note: "" } }; render(); watch(); };
+  x.send(file);
+}
+
 function wire() {
-  const es = $("#epsel"); if (es) es.onchange = () => { msg = {}; drafts = {}; asked = ""; load(es.value); };
+  paintSel();
+  const es = $("#epsel"); if (es) es.onchange = () => { msg = {}; drafts = {}; asked = cutAsk = find = ""; sel = null; fixing = editPlaces = false; picking = {}; load(es.value); };
 }
 async function play(title, q) {
   $("#dt").textContent = title; $("#dbody").innerHTML = '<p class="sub">Making the clip…</p><div class="bar wait"><i></i></div>';
@@ -258,24 +398,72 @@ document.addEventListener("input", ev => {
   if (t.dataset.t) { const n = t.dataset.t, s = $("#th" + n), was = s.value; s.innerHTML = opts(t.value, was); drafts[n] = { text: t.value, highlight: s.value }; }
   if (t.dataset.h) drafts[t.dataset.h] = { text: $("#tt" + t.dataset.h).value, highlight: t.value };
   if (t.id === "want") asked = t.value;
-  if (t.dataset.c && t.type === "checkbox") { t.checked ? ticks.add(+t.dataset.c) : ticks.delete(+t.dataset.c); $("#sum").innerHTML = sumHTML(); $("#applyb").disabled = !!off(same()); }
+  if (t.dataset.c && t.type === "checkbox") { t.checked ? ticks.add(+t.dataset.c) : ticks.delete(+t.dataset.c); $("#dock").innerHTML = dockHTML(); }
+  if (t.id === "cutask") cutAsk = t.value;
+  if (t.id === "jump") find = t.value;
 });
-document.addEventListener("keydown", ev => { if (ev.target.id === "want" && ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); const b = document.querySelector('[data-act="ask"]'); if (!b.disabled) b.click(); } });
+document.addEventListener("change", ev => { if (ev.target.id === "clip" && ev.target.files[0]) sendClip(ev.target.files[0]); });
+document.addEventListener("focusin", ev => { if (ev.target.id === "tx") paintSel(); });
+document.addEventListener("keydown", ev => {
+  if (ev.target.id === "jump" && ev.key === "Enter" && T9) {
+    const want = words(find).map(plain).filter(Boolean), n = T9.words.length; if (!want.length) return;
+    for (let k = 1; k <= n; k++) { const i = (cur + k) % n; if (want.every((w, x) => i + x < n && plain(T9.words[i + x][0]).startsWith(w))) { cur = i; show(i, true); document.querySelectorAll("#tx .cur").forEach(w => w.classList.remove("cur")); document.querySelector(`#tx [data-w="${i}"]`).classList.add("cur"); return; } }
+    msg.part = ["", "You didn't say that in this episode."]; render(); $("#jump").focus(); delete msg.part;
+  }
+  if (ev.target.id === "tx" && T9) {
+    const d = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 10, ArrowUp: -10 }[ev.key];
+    if (d) { ev.preventDefault(); cur = Math.max(0, Math.min(T9.words.length - 1, cur + d)); paintSel(); show(cur); }
+    if (ev.key === "Enter") { ev.preventDefault(); pickWord(cur); }
+  }
+  if (ev.key === "Enter" && ev.target.dataset.act === "keepw") ev.target.click();
+});
+document.addEventListener("keydown", ev => { if (ev.target.id === "cutask" && ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); const b = document.querySelector('[data-act="askcut"]'); if (!b.disabled) b.click(); } if (ev.target.id === "want" && ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); const b = document.querySelector('[data-act="ask"]'); if (!b.disabled) b.click(); } });
 document.addEventListener("click", async ev => {
+  const w = ev.target.closest("#tx [data-w]"); if (w) return pickWord(+w.dataset.w);
   const b = ev.target.closest("[data-act]"); if (!b || b.disabled) return;
   const act = b.dataset.act, n = +b.dataset.n, ids = [...ticks];
   const start = async (what, q, key) => { delete msg[key]; await post(what, q); D.jobs = { ...D.jobs, [what]: { state: "running", p: null, note: "" } }; render(); watch(); };
-  const key = { fine: "check", leave: "check", words: "thumbs", photo: "thumbs", ask: "own", make: "own" }[act] || "cuts";
+  const key = { fine: "check", leave: "check", words: "thumbs", photo: "thumbs", ask: "own", make: "own", apply: "dock", mark: "posted", saveplaces: "posted", cutsel: "part", cutasked: "part", part: "part", take: "part", keepw: "part", dropfix: "part", askcut: "part" }[act] || "cuts";
   try {
     if (act === "close") $("#dlg").close();
     else if (act === "hear") play("In your episode", { line: n });
     else if (act === "play1") { const c = D.tighten.cuts.find(x => x.id === +b.dataset.c); play(b.dataset.v === "1" ? "After: with the cut" : "Before: as you said it", { id: c.id, ids, cut: b.dataset.v === "1" }); }
     else if (act === "sample") play("How your episode will sound and look", { ids });
-    else if (act === "all" || act === "none") { ticks = new Set(act === "all" ? D.tighten.cuts.map(c => c.id) : []); render(); }
+    else if (act === "all" || act === "none") { ticks = new Set([...[...ticks].filter(i => i >= FIX || D.tighten.cuts.some(c => c.id === i && !small(c))), ...(act === "all" ? D.tighten.cuts.filter(small).map(c => c.id) : [])]); render(); }
+    else if (act === "clear") { sel = null; fixing = false; render(); }
+    else if (act === "hearsel") play("In your episode", { words: [sel.a, sel.b] });
+    else if (act === "fixsel") { fixing = true; $("#pick").innerHTML = pickHTML(); }
+    else if (act === "nofix") { fixing = false; $("#pick").innerHTML = pickHTML(); }
+    else if (act === "again") { sel = within(+b.dataset.s, +b.dataset.e); if (!sel) return; cur = sel.a; fixing = true; render(); show(cur, true); $("#pick").scrollIntoView({ block: "center" }); }
+    else if (act === "askcut") { cutAsk = $("#cutask").value; await start("askcut", { text: cutAsk }, "part"); }
+    else if (act === "hearask") { const m = D.jobs.askcut.result.parts[n]; play("In your episode", { words: [m.a, m.b] }); }
+    else if (act === "cutsel" || act === "cutasked") {
+      const m = act === "cutsel" ? sel : D.jobs.askcut.result.parts[n]; delete msg.part; b.disabled = true;
+      await post("part", { a: m.a, b: m.b }); if (act === "cutsel") sel = null;
+      msg.part = ["ok", "On your list. Add more, or press “Make the episode again” at the bottom."]; await load(D.id, true);
+    }
+    else if (act === "part") { delete msg.part; b.disabled = true; await post("part", { id: n, on: b.dataset.v === "1" }); ticks.delete(n); await load(D.id, true); }
+    else if (act === "take") { delete msg.part; b.disabled = true; await post("take", { id: n, on: b.dataset.v === "1" }); D.fixes.forEach(f => ticks.delete(FIX + f.id)); await load(D.id, true); }
+    else if (act === "hearfix") { const f = D.fixes.find(x => x.id === n); play("With your new line", { id: FIX + n, ids: ids.filter(i => i < FIX || !D.fixes.some(x => FIX + x.id === i && x.s < f.e && x.e > f.s)), cut: true }); }
+    else if (act === "somew") { picking[n] ? delete picking[n] : picking[n] = {}; render(); }
+    else if (act === "keepw") {
+      const i = +b.dataset.i, p = picking[n];
+      if (p.a === undefined) { p.a = i; render(); return; }
+      const q = { id: n, a: p.a, b: i }; picking[n] = {}; delete msg.part; await post("take", q); await load(D.id, true);
+    }
+    else if (act === "dropfix") { if (!confirm("Remove this new recording?")) return; delete msg.part; await post("take", { id: n, delete: true }); ticks.delete(FIX + n); await load(D.id, true); }
+    else if (act === "places") { editPlaces = !editPlaces; delete msg.posted; render(); }
+    else if (act === "saveplaces") { const list = s => $(s).value.split(",").map(x => x.trim()).filter(Boolean); delete msg.posted; D.posted.places = (await post("posted", { places: { episode: list("#pe"), shorts: list("#ps") } })).places; editPlaces = false; render(); }
+    else if (act === "mark") {
+      const r = D.posted.rows[n], p = b.dataset.p, on = !r.on[p], was = r.on[p]; delete msg.posted;
+      on ? r.on[p] = Date.now() / 1000 : delete r.on[p]; render();
+      const same = document.querySelector(`[data-act="mark"][data-n="${n}"][data-p="${CSS.escape(p)}"]`); if (same) same.focus({ preventScroll: true });
+      try { await post("posted", { key: r.key, place: p, on }); } catch (e) { on ? delete r.on[p] : r.on[p] = was; throw e; }
+    }
     else if (act === "fine" || act === "leave") {
       delete msg.check; b.disabled = true;
       await post("flag", { id: n, [act === "fine" ? "ok" : "cut"]: b.dataset.v === "1" });
-      if (act === "leave") b.dataset.v === "1" ? ticks.add(100000 + n) : ticks.delete(100000 + n);
+      if (act === "leave") b.dataset.v === "1" ? 0 : ticks.delete(100000 + n);
       await load(D.id, true);
     }
     else if (act === "words" || act === "photo") {
@@ -287,7 +475,7 @@ document.addEventListener("click", async ev => {
     else if (act === "ask") { asked = $("#want").value; await start("ask", { text: asked }, "own"); }
     else if (act === "make") await start("short", D.jobs.ask.result.matches[n], "own");
     else if (act === "apply") {
-      if (!confirm((ids.length ? "Make the full episode again with these cuts?" : "Put everything back and make the full episode again?") + "\n\nThe new episode, MP3 and captions replace the ones in the episode folder. Your recording and shorts stay as they are.")) return;
+      if (!confirm((ids.length ? "Make the full episode again with these changes?" : "Put everything back and make the full episode again?") + "\n\nThe new episode, MP3, captions and show notes replace the ones in the episode folder. " + (D.fixes.some(f => ticks.has(FIX + f.id) ? !f.in : f.was) ? "Shorts that have a line you said again are made again too. The others stay as they are." : "Your recording and shorts stay as they are."))) return;
       b.disabled = true; await post("apply", { ids }); location.href = "/";
     }
   } catch (e) { msg[key] = ["bad", e.message]; render(); }

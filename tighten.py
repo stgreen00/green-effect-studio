@@ -8,6 +8,8 @@ is made again without them (studio.py --tighten).
 - A pause is a stretch of real silence, never just a gap in the transcript, so a laugh or an untranscribed word stays.
 - Studio data/tighten.json = {"cuts": [...], "applied": [[s, e], ...]}. `applied` is what the episode is made with;
   a remake uses it again. Shorts are not affected: they have their own trims.
+- 1.14: an edit is (s, e, add, fix). A plain cut has add 0. For a line he recorded again (fixes.py) the range goes and
+  `add` seconds of new recording go in at that point. build() makes the list; everything below it takes edits.
 """
 from __future__ import annotations
 
@@ -162,16 +164,44 @@ def find_cuts(db, quiet: float, speech: float, words: list[dict], pause: float =
     return cuts
 
 
-def line_cut(words: list[dict], s: float, e: float) -> tuple[float, float]:
-    """A whole line, from the middle of the gap before it to the middle of the gap after it (as in trim.py)."""
+def words_in(words: list[dict], s: float, e: float) -> tuple[int, int] | None:
+    """First and last word of a stretch of the recording."""
     inside = [i for i, w in enumerate(words) if s - 0.02 <= w["s"] and w["e"] <= e + 0.02]
-    if not inside:
-        return s, e
-    p, q = inside[0], inside[-1]
-    left = min((words[p - 1]["e"] + words[p]["s"]) / 2, words[p - 1]["e"] + 0.25) if p else 0.0
-    right = max((words[q]["e"] + words[q + 1]["s"]) / 2, words[q + 1]["s"] - 0.15) if q + 1 < len(words) \
-        else words[q]["e"] + 0.3
+    return (inside[0], inside[-1]) if inside else None
+
+
+def edges(words: list[dict], p: int, q: int, quietest=None) -> tuple[float, float]:
+    """The cut that takes out words p to q: from the middle of the gap before them to the middle of the gap after
+    (as in trim.py). Where he runs the words together, quietest(lo, hi) finds the best moment in between."""
+    left, right = 0.0, words[q]["e"] + 0.3
+    if p:
+        b, w = words[p - 1], words[p]
+        left = min((b["e"] + w["s"]) / 2, b["e"] + TAIL + 0.05)
+        if quietest and w["s"] - b["e"] < 0.3:
+            left = quietest(max(b["e"] - 0.08, (b["s"] + b["e"]) / 2), min(w["s"] + 0.05, (w["s"] + w["e"]) / 2))
+    if q + 1 < len(words):
+        w, a = words[q], words[q + 1]
+        right = max((w["e"] + a["s"]) / 2, a["s"] - LEAD - 0.01)
+        if quietest and a["s"] - w["e"] < 0.3:
+            right = quietest(max(w["e"] - 0.05, (w["s"] + w["e"]) / 2), min(a["s"] + 0.08, (a["s"] + a["e"]) / 2))
     return round(left, 3), round(right, 3)
+
+
+def quiet_spot(path, ffmpeg: str):
+    """quietest(lo, hi) for edges(), listening to this sound file."""
+    import numpy as np
+
+    def find(lo: float, hi: float) -> float:
+        a = max(0.0, lo - 0.05)
+        raw = subprocess.run([ffmpeg, "-v", "error", "-ss", f"{a:.3f}", "-t", f"{hi - a + 0.05:.3f}", "-i", str(path),
+                              "-vn", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"], capture_output=True).stdout
+        x = np.frombuffer(raw, np.float32).astype(np.float64)
+        i, j = int((lo - a) * SR), int((hi - a) * SR)
+        if hi <= lo or len(x) < j:
+            return (lo + hi) / 2
+        p = np.convolve(x ** 2, np.ones(320) / 320, "same")[i:j]
+        return lo + int(np.argmin(p)) / SR
+    return find
 
 
 # ───────────────────────── applying ─────────────────────────
@@ -202,70 +232,154 @@ def merge(ranges, end: float) -> list[tuple[float, float]]:
     return [(s, e) for s, e in out]
 
 
+def edit(x) -> tuple[float, float, float, str]:
+    return float(x[0]), float(x[1]), float(x[2]) if len(x) > 2 else 0.0, str(x[3]) if len(x) > 3 else ""
+
+
+def build(cuts, fixes, end: float) -> list[tuple[float, float, float, str]]:
+    """Everything that changes in the episode, in order and never overlapping. fixes: (s, e, add, fix). A new
+    recording of a line that's cut anyway isn't used."""
+    cuts, use = merge(cuts, end), []
+    for f in sorted(edit(x) for x in fixes):
+        if not any(s <= f[0] + 0.05 and e >= f[1] - 0.05 for s, e in cuts) and (not use or f[0] >= use[-1][1]):
+            use.append(f)
+    out = list(use)
+    for s, e in cuts:
+        for fs, fe, *_ in use:                          # what's left of a cut around the fixes
+            if fe <= s or fs >= e:                      # (and no sliver of a frame between the two)
+                s, e = fe if 0 <= s - fe < 0.04 else s, fs if 0 <= fs - e < 0.04 else e
+                continue
+            if fs - s >= 0.04:
+                out.append((s, fs, 0.0, ""))
+            s = fe
+        if e - s >= 0.04:
+            out.append((s, e, 0.0, ""))
+    return sorted(out)
+
+
 def removed(cuts) -> float:
-    return sum(e - s for s, e in cuts)
+    """How much shorter the episode gets (below 0: longer)."""
+    return sum(e - s - add for s, e, add, _ in map(edit, cuts))
 
 
 def new_time(t: float, cuts) -> float:
-    """Where a moment of the recording ends up once the cuts are out."""
-    return t - sum(min(t, e) - s for s, e in cuts if t > s)
+    """Where a moment of the recording ends up. Inside a line that was recorded again: about the same spot in it."""
+    out = t
+    for s, e, add, _ in map(edit, cuts):
+        if t >= e:
+            out -= e - s - add
+        elif t > s:
+            out -= (t - s) * (1 - add / (e - s))
+    return out
 
 
-def retime(words: list[dict], cuts) -> list[dict]:
-    """The words left after the cuts, on the new timeline (for captions, SRT, chapters)."""
+def old_time(t: float, cuts) -> float:
+    """The other way: the moment of the recording that ends up at t."""
+    at = 0.0                                            # t on the new timeline; walk the edits in order
+    for s, e, add, _ in map(edit, cuts):
+        start = s - at
+        if t <= start:
+            break
+        if t < start + add:
+            return s + (t - start) * (e - s) / add
+        at += e - s - add
+    return t + at
+
+
+def retime(words: list[dict], cuts, said: dict | None = None) -> list[dict]:
+    """The words left after the edits, on the new timeline (for captions, SRT, chapters). said: {fix: its words, from
+    the start of the new recording}."""
     if not cuts:
         return words
-    out = []
+    cuts, out = [edit(c) for c in cuts], []
     for w in words:
         # Speech-to-text stretches a word over the um next to it, so a word goes only if it's (nearly) all inside a cut.
-        inside = sum(max(0.0, min(w["e"], e) - max(w["s"], s)) for s, e in cuts)
-        if inside > 0.8 * (w["e"] - w["s"]):
+        gone = [max(0.0, min(w["e"], e) - max(w["s"], s)) for s, e, _, _ in cuts]
+        if sum(gone) > 0.8 * (w["e"] - w["s"]):
             continue
-        s, e = new_time(w["s"], cuts), new_time(w["e"], cuts)
+        s, e = w["s"], w["e"]
+        for (cs, ce, add, _), g in zip(cuts, gone):
+            if g and add:                               # a word that sticks out of a replaced line stays outside it
+                s, e = (s, max(cs, s + 0.05)) if s < cs else (min(ce, e - 0.05), e)
+        s, e = new_time(s, cuts), new_time(e, cuts)
         out.append({**w, "s": s, "e": max(e, s + 0.05)})
+    for s, _, add, fix in cuts:
+        at = new_time(s, cuts)
+        out += [{**w, "s": at + w["s"], "e": at + min(w["e"], add)} for w in (said or {}).get(fix, [])]
+    out.sort(key=lambda w: w["s"])
     return out
 
 
 def video_filter(cuts) -> str:
     """Drops the frames inside the cuts and closes the gaps by exactly the same amount as cut_wav, so sound and
-    picture can't drift apart, however many cuts there are."""
-    gone = "+".join(f"between(t,{s:.4f},{e:.4f})" for s, e in cuts)
-    shift = "+".join(f"gte(T,{e:.4f})*{e - s:.4f}" for s, e in cuts)
+    picture can't drift apart, however many cuts there are. For a line recorded again it leaves a hole of just the
+    right length (studio.edit_video fills it)."""
+    cuts = [edit(c) for c in cuts]
+    gone = "+".join(f"between(t,{s:.4f},{e:.4f})" for s, e, _, _ in cuts)
+    shift = "+".join(f"gte(T,{e:.4f})*({e - s - add:.4f})" for s, e, add, _ in cuts)
     return f"select='not({gone})',setpts='PTS-({shift})/TB'"
 
 
-def cut_wav(src: Path, dst: Path, cuts) -> Path:
+def cut_wav(src: Path, dst: Path, cuts, clips: dict | None = None) -> Path:
+    """clips: {fix: (its wav, where in it to start)}, in the same format as src."""
     import numpy as np
+    clips = clips or {}
     with wave.open(str(src)) as r, wave.open(str(dst), "wb") as w:
         w.setparams(r.getparams())
-        sr, ch, total, at = r.getframerate(), r.getnchannels(), r.getnframes(), 0
-        keep = []
-        for s, e in cuts:
-            keep.append((at, round(s * sr)))
-            at = round(e * sr)
-        keep.append((at, total))
+        sr, ch, total = r.getframerate(), r.getnchannels(), r.getnframes()
         n = int(FADE * sr)
         ramp = np.linspace(0, 1, n, dtype=np.float32)[:, None]
-        for a, b in keep:
-            b = min(b, total)
+
+        def copy(f, a: int, b: int, fade_in: bool, fade_out: bool) -> int:
+            b = min(b, f.getnframes())
             if b <= a:
-                continue
-            r.setpos(a)
+                return 0
+            f.setpos(a)
             pos = a
             while pos < b:
                 size = min(b - pos, sr * 30)
                 if 0 < b - pos - size < n:
                     size = b - pos
-                y = np.frombuffer(r.readframes(size), np.int16).reshape(-1, ch)
+                y = np.frombuffer(f.readframes(size), np.int16).reshape(-1, ch)
                 if len(y) == 0:
                     break
-                if len(y) >= n and ((pos == a and a) or (pos + size >= b and b < total)):
+                first, last = fade_in and pos == a, fade_out and pos + size >= b
+                if len(y) >= n and (first or last):
                     y = y.astype(np.float32)
-                    if pos == a and a:
+                    if first:
                         y[:n] *= ramp
-                    if pos + size >= b and b < total:
+                    if last:
                         y[-n:] *= ramp[::-1]
                     y = y.astype(np.int16)
                 w.writeframes(y.tobytes())
                 pos += size
+            return pos - a
+
+        at = 0
+        for s, e, add, fix in map(edit, cuts):
+            copy(r, at, round(s * sr), at > 0, True)
+            at = round(e * sr)
+            if add:
+                f, start = clips[fix]
+                want = round(add * sr)
+                with wave.open(str(f)) as c:
+                    if (c.getframerate(), c.getnchannels()) != (sr, ch):
+                        raise ValueError(f"{f}: not the same kind of sound file as {src}")
+                    got = copy(c, round(start * sr), round(start * sr) + want, True, True)
+                w.writeframes(b"\0" * (want - got) * ch * 2)
+        copy(r, at, total, at > 0, False)
     return dst
+
+
+def chapters(chs: list[dict], cuts, end: float) -> list[dict]:
+    """1.14: the chapters that still have something in them (YouTube wants at least 10 seconds each)."""
+    chs = sorted(chs, key=lambda c: c["start"])
+    if not cuts:
+        return chs
+    out = []
+    for k, c in enumerate(chs):
+        stop = chs[k + 1]["start"] if k + 1 < len(chs) else end
+        left = new_time(stop, cuts) - new_time(c["start"] if k else 0.0, cuts)
+        if left >= min(10.0, 0.9 * (stop - c["start"])):
+            out.append(c)
+    return out or chs[:1]

@@ -280,7 +280,7 @@ function epRow(e) {
     <div class="eph">
       ${box("p-" + e.id, state.picked.has(e.id) ? "checked" : "", "Select " + e.name)}
       <button class="star${e.kept ? " on" : ""}" data-act="star" data-id="${e.id}" aria-pressed="${!!e.kept}" ${e.missing ? "disabled" : ""} aria-label="${e.kept ? "Kept: Clean up skips it" : "Keep this one"}" title="${e.kept ? "Kept: Clean up skips it" : "Keep this one"}">${e.kept ? "★" : "☆"}</button>
-      <div><h3>${esc(e.name)}</h3><div class="meta"><span>${esc(when(e.d))}</span>${e.duration ? `<span>${mmss(e.duration)}</span>` : ""}${e.shorts ? `<span>${e.shorts} short${e.shorts === 1 ? "" : "s"}</span>` : ""}${badges}</div>
+      <div><h3>${esc(e.name)}</h3><div class="meta"><span>${esc(when(e.d))}</span>${e.duration ? `<span>${mmss(e.duration)}</span>` : ""}${e.shorts ? `<span>${e.shorts} short${e.shorts === 1 ? "" : "s"}${e.posted ? `, ${e.posted} posted` : ""}</span>` : ""}${badges}</div>
       ${e.missing ? "" : `<button class="toggle" data-act="tree" data-id="${e.id}">${open ? "Hide what's inside" : "What's inside"}</button>`}</div>
       <div class="size sub">${e.missing ? "" : gb(e.size)}</div>
     </div>

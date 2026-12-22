@@ -99,8 +99,15 @@ class Episode:
         library.write_json(self.work / name, d)
 
     def cuts(self) -> list:
-        """What the finished episode really leaves out (not what a rebuild that failed was meant to)."""
-        return S.tighten.merge(self.meta.get("cuts") or [], self.duration)
+        """What's really different in the finished episode (not what a rebuild that failed was meant to do)."""
+        return [S.tighten.edit(c) for c in self.meta.get("cuts") or []]
+
+    def fixes(self, say=S.log) -> dict:
+        """1.14: the lines he recorded again that the episode has, ready to put in a short."""
+        import fixes
+        have = {f for *_, f in self.cuts() if f}
+        items = [x for x in self.read(fixes.NAME).get("applied", []) if fixes.key(x) in have]
+        return fixes.ready(items, self.folder, self.work, self.cfg, say) if items else {}
 
     def need_video(self) -> Path:
         if not self.src:
@@ -113,9 +120,9 @@ def find(ep: Episode, request: str) -> dict:
     if len(request) < 3:
         raise SystemExit("Type what the short should be about.")
     d = S.ask_claude(prompt(request, S.sentences(ep.words), ep.cfg), ep.cfg, ep.work, SCHEMA, True)
-    out = []
+    out, fx = [], ep.fixes(lambda *_: None)
     for m in (d.get("matches") or [])[:3]:
-        tl = S.short_timeline(m, ep.words, ep.duration, ep.cfg)
+        tl = S.short_timeline(m, ep.words, ep.duration, ep.cfg, fx)
         if not tl or tl["total"] < 3 or tl["total"] > MAX_SECONDS + 10:
             continue
         at = [S.tighten.new_time(t, ep.cuts()) + ep.intro for t in (tl["s0"], tl["s1"])]
@@ -134,6 +141,26 @@ def add_to_notes(ep: Episode, sh: dict) -> None:
     at = t.find("\n## Transcript")
     at = len(t) if at < 0 else at + 1
     notes.write_text(t[:at] + ("" if head in t else head + "\n") + block + t[at:])
+
+
+def scratch_shorts(out: Path) -> Path:
+    tmp = Path(out) / ".own"
+    shutil.rmtree(tmp, ignore_errors=True)
+    (tmp / "Shorts").mkdir(parents=True)
+    return tmp / "Shorts"
+
+
+def place(tmp: Path, sdir: Path, name: str) -> None:
+    """A short made in scratch_shorts() goes into the episode folder, in every size, with its words for Trim shorts."""
+    for f in sorted(tmp.rglob("*")):
+        if f.is_file():
+            dest = sdir / f.relative_to(tmp)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            library.remove(dest)
+            library.move(f, dest)
+    for sub in ("", *(x for x, _, _ in S.SIZES.values())):       # an older short of this name, before it was trimmed
+        (trim.originals(sdir) / sub / name).unlink(missing_ok=True)
+    trim.save_state(sdir, name, trim.load_state(tmp, name))
 
 
 def make(ep: Episode, sh: dict, progress=lambda s: None) -> dict:
@@ -155,21 +182,14 @@ def make(ep: Episode, sh: dict, progress=lambda s: None) -> dict:
     n = max([int(x[:2]) for x in trim.short_files(sdir)] or [0]) + 1
     if n > 99:
         raise SystemExit("This episode already has 99 shorts.")
-    tmp = ep.out / ".own"
-    shutil.rmtree(tmp, ignore_errors=True)
-    (tmp / "Shorts").mkdir(parents=True)
+    fx, tmp = ep.fixes(), scratch_shorts(ep.out)
     try:
-        if not S.render_short(n, sh, ep.words, src, info, clean, work, tmp / "Shorts", ep.cfg, cuts=ep.cuts()):
+        if not S.render_short(n, sh, ep.words, src, info, clean, work, tmp, ep.cfg, cuts=ep.cuts(), fixes=fx):
             raise SystemExit("Couldn't line that part up with the transcript.")
         name = sh["_file"]
-        for f in sorted((tmp / "Shorts").rglob("*")):
-            if f.is_file():
-                dest = sdir / f.relative_to(tmp / "Shorts")
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                library.move(f, dest)
-        trim.save_state(sdir, name, trim.load_state(tmp / "Shorts", name))
+        place(tmp, sdir, name)
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(tmp.parent, ignore_errors=True)
     ep.write(NAME, save(work, load(work, ep.folder) + [sh]))
     trim.refresh_all_txt(sdir)
     add_to_notes(ep, sh)

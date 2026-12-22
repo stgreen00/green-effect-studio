@@ -44,8 +44,14 @@ Drop in a podcast recording and get back a finished episode, captions, podcast a
 **Finish tab:** the last touches before you post (also a button on the Done card).
 - **Before you post:** lines worth a second look: promised rates or savings, client details, numbers that don't add up. For each one: hear it, mark it **Fine as it is**, or cut it from the episode. It's a second pair of eyes, not legal or compliance advice.
 - **Thumbnails:** 3 YouTube thumbnails to pick from. Change the words, the coloured word or the photo.
-- **Ums and long pauses:** press **Find ums and long pauses**, listen to any of them before and after, untick what you want to keep, then **Make the episode again**. Untick everything and press it again to put it all back. Your recording and your shorts aren't touched.
+- **Cut or fix a part:** take out any part of the full episode, or say one line again.
+  - To cut: click the first and last word in the transcript, then **Cut it**. Or tell Claude what to cut ("the part where I lost my place") and hear it first.
+  - To say a line again: pick the words, press **Say it again**, record just that line in QuickTime (same spot, same mic, same shirt) and choose the file. **Hear it in place**, then **Use it**. Shorts with that line are made again too.
+  - The bar at the bottom shows what will change. Press **Make the episode again** when you're ready. Any of it can be put back later.
+  - The show notes and content pack are corrected to match.
+- **Ums and long pauses:** press **Find ums and long pauses**, listen to any of them before and after, untick what you want to keep, then **Make the episode again**. Untick something and press it again to put it back. Your recording and your shorts aren't touched.
 - **Make your own short:** type what you want ("the part about renewals, about 30 seconds"), pick a match, and it's made in every size.
+- **Posted:** tick where the episode and each short have gone. It only keeps track: nothing is posted from here.
 
 **Trim shorts tab:** cut words out of a short, or make it start later or end sooner.
 - Click a word, then another, to select everything between them (or drag across). Press **Cut selected** or the Delete key.
@@ -77,6 +83,7 @@ The first time, macOS may ask to allow notifications or file access. Click **All
 ## Updates
 - **Updates install themselves.** Each time you drop a video, the app checks GitHub for a newer version, installs it and then runs your episode. When that happens you'll see a notification saying "Updated to version …".
 - **What stays untouched:** your settings (`config.json`), your Claude sign-in, your logs and your videos.
+- **1.14:** cut any part of the full episode, say a line again, and a checklist of where each short is posted.
 - **1.13:** the Finish tab: a before-you-post check, 3 YouTube thumbnails, ums and long pauses out of the full episode, and shorts you ask for.
 - **1.12:** a recording check (warns you early about distorted, noisy or echoey sound), shorts in three sizes, a content pack, and an intro and outro with music on the full episode and the MP3.
 - **1.9:** the first video after this update moves your older `<video name> - Studio` folders (and their recordings) into Movies › Green Effect Episodes.

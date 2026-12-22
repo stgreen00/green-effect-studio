@@ -47,7 +47,8 @@ META = ".episode.json"                      # 1.9/1.10 episode info (hidden); st
 DATA = "Studio data"                        # 1.11: visible, so WorkDrive surely syncs it
 META_FILE = "episode.json"
 DATA_FILES = ("transcript.json", "plan.json", "sound.json", "content.json",
-              "tighten.json", "review.json", "thumbs.json", "own.json")   # kept with the episode: a remake needs no redo
+              "tighten.json", "review.json", "thumbs.json", "own.json",
+              "fixes.json", "texts.json", "posted.json")   # kept with the episode: a remake needs no redo
 MARKER = "_Green Effect Studio settings"
 MARKER_FILE = "studio.json"
 DEFAULT_FOLDER = "~/Movies/Green Effect Episodes"
@@ -1156,12 +1157,13 @@ def describe(entry: dict, runs: dict[str, str], wd: Path | None = None) -> dict:
     sf = data_file(folder, "sound.json")
     sound = read_json(sf) if sf else {}
     done_episode = "cap" in paths or "raw" in paths
+    import posted
     e.update(
         name=m.get("name") or e["name"],
         date=m.get("recorded") or e["date"] or recorded(paths["rec"][0] if "rec" in paths else folder),
         duration=m.get("duration"), preview=m.get("preview"), kept=bool(m.get("kept")),
         kind="episode" if done_episode and not m.get("preview") else "test",
-        ai=bool(sound.get("ai")), shorts=len(shorts), workdrive="", where=where(folder, wd, m),
+        ai=bool(sound.get("ai")), shorts=len(shorts), posted=posted.count(folder, [p.name for p in shorts]), workdrive="", where=where(folder, wd, m),
         parts=parts, size=sum(p["size"] for p in parts.values()) + size_of(folder / DATA) + size_of(folder / META),
         run=runs.get(str(folder), ""), finished=m.get("finished"),
     )

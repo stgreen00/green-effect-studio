@@ -21,6 +21,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import library
 
@@ -470,9 +471,11 @@ def short_thumb(eid: str, n: str) -> Path | None:
 
 # ───────────────────────── finish (1.13) ─────────────────────────
 
+CLIP_MAX = 4 << 30
 JOBS: dict[tuple[str, str], dict] = {}     # (episode, what) -> {state, p, note, result | error}: the slow ones
-SLOW = ("cuts", "ask", "short")            # run in the background; the page polls /api/finish
-QUICK = ("flag", "sample", "thumb")
+SLOW = ("cuts", "ask", "short", "askcut")  # run in the background; the page polls /api/finish
+QUICK = ("flag", "sample", "thumb", "part", "take", "posted")
+QUICK_LOCK = threading.Lock()              # these read, change and write the episode's small files: one at a time
 
 
 def finish_run(args: list, on_line=None) -> tuple[dict, int]:
@@ -554,12 +557,15 @@ def finish_post(what: str, body: dict) -> tuple[dict, int]:
     if what in SLOW:
         if any(j["state"] == "running" for (x, _), j in list(JOBS.items()) if x == eid):
             return {"error": "One thing at a time: wait for the other one to finish."}, 409
-        if what != "ask" and busy():
+        if what not in ("ask", "askcut") and busy():
             return {"error": "Wait until the current video is finished."}, 409
         finish_job(eid, what, args, lock=what == "short")
         return {"ok": True}, 200
-    if what in QUICK:
+    if what == "sample":
         return finish_run(args)
+    if what in QUICK:
+        with QUICK_LOCK:
+            return finish_run(args)
     if what == "apply":
         if busy() or any(j["state"] == "running" for (x, _), j in list(JOBS.items()) if x == eid):
             return {"error": "Wait until the current work is finished."}, 409
@@ -568,6 +574,47 @@ def finish_post(what: str, body: dict) -> tuple[dict, int]:
             spawn_run([d["video"]], "--tighten")
         return d, code
     return {"error": "not found"}, 404
+
+
+def finish_words(eid: str) -> tuple[dict, int]:
+    e = library.find(eid, library.config())
+    if not e or e.get("missing"):
+        return {"error": "That episode isn't there any more."}, 404
+    return finish_run(["words", e["folder"]])
+
+
+def finish_clip(h, eid: str, q: dict) -> tuple[dict, int]:
+    """1.14: the line he recorded again. The page sends the file itself (h: the request); it's saved in the episode's
+    scratch folder, then fixes.py takes it from there."""
+    size = int(h.headers.get("Content-Length") or 0)
+    e = library.find(eid, library.config())
+    err = None
+    if not e or e.get("missing"):
+        err = {"error": "That episode isn't there any more."}, 404
+    elif being_made(e["folder"]) or busy():
+        err = {"error": "Wait until the current video is finished."}, 409
+    elif any(j["state"] == "running" for (x, _), j in list(JOBS.items()) if x == eid):
+        err = {"error": "One thing at a time: wait for the other one to finish."}, 409
+    elif size <= 0:
+        err = {"error": "That file is empty."}, 400
+    elif size > CLIP_MAX:
+        err = {"error": "That file is too big. Record just the line you want to replace."}, 400
+    if err:
+        h.close_connection = True
+        return err
+    d = library.scratch_for(e["folder"]) / ".clip"
+    d.mkdir(parents=True, exist_ok=True)
+    f, left = d / "new.part", size
+    with f.open("wb") as out:
+        while left > 0:
+            chunk = h.rfile.read(min(1 << 20, left))
+            if not chunk:
+                return {"error": "The file didn't arrive. Try again."}, 400
+            out.write(chunk)
+            left -= len(chunk)
+    q = {"a": int(q.get("a", -1)), "b": int(q.get("b", -1)), "name": os.path.basename(str(q.get("name", ""))), "path": str(f)}
+    finish_job(eid, "clip", ["clip", e["folder"], json.dumps(q)], lock=False)
+    return {"ok": True}, 200
 
 
 def spawn_run(videos: list[str], extra: str = "") -> None:
@@ -680,6 +727,10 @@ class Handler(BaseHTTPRequestHandler):
             q = dict(kv.partition("=")[::2] for kv in (self.path.split("?", 1) + [""])[1].split("&") if kv)
             info, code = finish_data(re.sub(r"[^0-9a-f]", "", q.get("id", "")))
             return self.send_json(info, code)
+        if path == "/api/finish/words":
+            q = dict(kv.partition("=")[::2] for kv in (self.path.split("?", 1) + [""])[1].split("&") if kv)
+            info, code = finish_words(re.sub(r"[^0-9a-f]", "", q.get("id", "")))
+            return self.send_json(info, code)
         if path == "/api/finish/jobs":
             LAST_POLL = time.time()
             q = dict(kv.partition("=")[::2] for kv in (self.path.split("?", 1) + [""])[1].split("&") if kv)
@@ -721,6 +772,14 @@ class Handler(BaseHTTPRequestHandler):
         # A custom header can't be sent cross-site without a CORS preflight, which this server never allows.
         if self.headers.get("X-GES") != "1":
             return self.send_json({"error": "forbidden"}, 403)
+        if self.path.split("?", 1)[0] == "/api/finish/clip":     # the body is a video, not JSON
+            q = dict(parse_qsl(self.path.partition("?")[2]))
+            try:
+                res, code = finish_clip(self, re.sub(r"[^0-9a-f]", "", q.get("id", "")), q)
+            except (ValueError, OSError) as e:
+                self.close_connection = True
+                res, code = {"error": f"Couldn't save that file ({e})."}, 500
+            return self.send_json(res, code)
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         except ValueError:

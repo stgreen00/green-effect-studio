@@ -40,6 +40,9 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 | `thumbs.py` | 3 YouTube thumbnails (1.13.0). Pillow, installed on first use. |
 | `tighten.py` | Finds ums and long pauses, maps times through cuts, cuts sound and picture (1.13.0). |
 | `own.py` | Make your own short (1.13.0), and `Episode`, what the Finish tab knows about an episode. |
+| `fixes.py` | Say a line again (1.14.0): the new recording's sound, which words to use, and remaking the shorts that have the line. |
+| `texts.py` | After cuts or new lines, corrects the show notes, captions and content pack (1.14.0). |
+| `posted.py` | Where he has posted the episode and each short: ticks only (1.14.0). |
 | `assets/intro/`, `tools/intro/` | Intro/outro styles (video + music, CC0) and the dev-only generator. See 1.12.0. |
 | `ai_sound.py` | AI cleanup (1.8.0): Sidon speech restoration (noise + room echo), installs torch/transformers on first use. See 1.8.0. |
 | `update.sh` | Self-updater (see above). |
@@ -182,6 +185,18 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - **Own shorts** get the next number, "your pick" in the notes, and come back after Claude's picks in a remake unless he deleted the file.
 - Any failure in the check or the thumbnails is only logged: the episode always finishes.
 - Tested here: 60 cuts at 29.97 fps and variable frame rate (sound and picture within a frame or so, no drift), a full run, tighten, put back, own short, remake, rename, Claude failing, bad requests, Playwright at 1100 and 390 px. Untested on a real Mac: `listen()` with mlx-whisper, the Pillow install, videotoolbox with cuts, the clips in Safari.
+
+## 1.14.0 (22 Dec 2026): cut any part, say a line again, posted checklist
+- **Built on the branch, not released.** He hadn't run 1.12 or 1.13 on his Mac yet: he agreed one Remake has to work there before anything more ships.
+- **An edit is `(start, end, seconds added, fix key)`** in recording time (`tighten.build`). A cut adds 0 and has no key. `removed()` can be negative (a longer new line). episode.json `cuts` holds 4 values; 1.13's 2 are still read (`tighten.edit`).
+- **Cut a part:** click words in the transcript, or tell Claude what to cut (`askcut`: he hears it first). Saved in `tighten.json` `cuts` as `k: "part"`, ids 200000+n (100000+n = before-you-post lines). `edges()` cuts in the quietest spot when the words are close together. `told` = the words that went, for `texts.py`.
+- **Say a line again:** the page uploads the file itself (`POST /api/finish/clip`, streamed to the scratch folder's `.clip/`). `fixes.add` gives it the episode's cleanup and the loudness around it, splits it into tries at 0.8 s silences and reads each try on its own (over long silences speech-to-text misplaces and invents words); if he said it more than once, the last try counts. Recordings stay in `Studio data/Fixes/`. On the page a fix's id is 300000+n. `applied` is what the episode is made with; a missing recording = the old line stays.
+- **Shorts with that line are remade** (`stale_shorts`, `redo_shorts`), in every size, and trims carry over when the other words are the same. A short never starts or stops halfway through a new line. The rest aren't touched. Cut parts never change shorts.
+- **`texts.py`:** one Claude call returns small replacements for the show notes, captions, hooks and content pack. plan.json and content.json never change, so undoing gives the exact original back. If it fails, the Done card says to read the notes (`texts_ok`).
+- **Posted:** `posted.json`, by short title, so ticks survive a remake. Places: config `posted.places`, editable on the page. Nothing is posted from here.
+- **Page:** the bar at the bottom shows what will change; parts and new lines are saved as he goes, ums only on "Make the episode again".
+- Tested here: sound and picture within a frame after cuts and new lines (first, middle and last line; longer and shorter; vertical, uneven frame rate, another shape and frame rate for the new line; with and without intro), a new line within 0.2 dB of the minute around it, undo gives back identical notes, captions and content pack, shorts-only remake keeps lines and trims, rename, missing recording, Claude failing, bad requests and uploads, fast clicking, a real press of the button through `run.sh`, Playwright at 1100 and 390 px.
+- Untested on a real Mac: everything in it. Look first at the file picker and the sound match of a new line in Safari, with AI cleanup on.
 
 ## Testing (Linux container)
 - Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.

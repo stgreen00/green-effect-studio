@@ -83,14 +83,15 @@ def save_state(sdir: Path, name: str, st: dict) -> None:
 
 
 def write_state(sdir: Path, name: str, title: str, words: list[dict], length: float, frm: float, to: float,
-                raw: list | None = None) -> None:
+                raw: list | None = None, fixes: list | None = None) -> None:
     """A freshly made short: nothing cut yet. An older original of the same name is stale now."""
     for sub in ("", *(x for x, _, _ in S.SIZES.values())):
         (originals(sdir) / sub / name).unlink(missing_ok=True)
     words = [{"w": w["w"], "s": round(w["s"], 3), "e": round(w["e"], 3)} for w in words]
     save_state(sdir, name, {"v": 1, "file": name, "title": title, "words": words, "length": round(length, 3),
                             "from": frm, "to": to, "cut": [], "a": 0, "b": len(words) - 1,
-                            "edited": False, "now": round(length, 3), "raw": raw})   # raw (1.13): in the recording
+                            "edited": False, "now": round(length, 3), "raw": raw,   # raw (1.13): in the recording
+                            "fixes": fixes or []})                                    # 1.14: re-recorded lines in it
 
 
 # ───────────────────────── the cut math (trim.html does the same for its preview) ─────────────────────────
@@ -349,16 +350,22 @@ def reapply(folder: Path, old: dict, log=print) -> dict:
 
 
 def move_times(folder: Path, words: list[dict], data: dict, cfg: dict, duration: float, vid: float, cuts, off: float,
-               notes: str = "") -> str:
+               notes: str = "", mine: list[dict] | None = None) -> str:
     """1.13: the full episode got shorter or longer (ums and pauses out, or back in), so "from 3:10 to 3:52 in the
-    episode" moves with it, in every short's transcript and in the notes' shorts section (returned)."""
+    episode" moves with it, in every short's transcript and in the notes' shorts section (returned).
+    1.14: the notes also get the captions and hooks as they are in `data` and `mine` (texts.py may have changed them)."""
     sdir = folder / "Shorts"
     names = short_files(sdir) if sdir.is_dir() else []
     picks = sorted(data.get("shorts", []), key=lambda x: -int(x.get("score", 0)))
     picks = [p for p in picks if float(p["start"]) < duration][: S.shorts_target(cfg, duration)]
     planned = {S.short_name(n, sh): sh for n, sh in enumerate(picks, 1)}
+    wrote = {**planned, **{o["file"]: o for o in mine or [] if o.get("file")}}
     for name in names:
         st = load_state(sdir, name)
+        if name in wrote:
+            new = f"- On-screen hook: {wrote[name].get('hook', '')}\n\nCaption:\n\n{wrote[name].get('caption', '')}\n"
+            notes = re.sub(r"(### " + re.escape(name[:-4]) + r"\n- Length: [^\n]*\n)- On-screen hook: .*?(?=\n### |\Z)",
+                           lambda m: m.group(1) + new, notes, count=1, flags=re.S)
         raw = st.get("raw")
         if st and not raw and name in planned:
             tl = S.short_timeline(planned[name], words, vid, cfg)

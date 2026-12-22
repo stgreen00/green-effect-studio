@@ -107,6 +107,12 @@
     "pause_seconds": 1.2,
     "keep_seconds": 0.5
   },
+  "posted": {
+    "places": {
+      "episode": ["YouTube", "Podcast"],
+      "shorts": ["YouTube", "Instagram", "Facebook", "LinkedIn", "TikTok"]
+    }
+  },
   "deliver": {
     "copy_to_workdrive": true,
     "workdrive_folder": "",
