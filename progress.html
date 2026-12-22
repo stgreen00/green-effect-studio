@@ -118,7 +118,7 @@ ol.pick li::marker { color: var(--lime); font-weight: 800; }
     <div>
       <h1><span>Green Effect</span> Studio</h1>
       <p><span class="live" id="live"></span><span id="hdr">Live progress</span></p>
-      <nav class="tabs"><a href="/" class="on">Progress</a><a href="/episodes">Episodes</a><a href="/trim">Trim shorts</a><a href="/lab">Sound lab</a></nav>
+      <nav class="tabs"><a href="/" class="on">Progress</a><a href="/episodes">Episodes</a><a href="/finish">Finish</a><a href="/trim">Trim shorts</a><a href="/lab">Sound lab</a></nav>
     </div>
   </header>
   <div id="banner"></div>
@@ -203,6 +203,14 @@ function checkHTML(r) {
   return `<div class="check ${c.level}"><b class="h">${head}</b>${(c.items || []).length ? `<ul>${c.items.map(i => `<li><b>${esc(i.title)}.</b> ${esc(i.text)}</li>`).join("")}</ul>` : ""}</div>`;
 }
 
+// 1.13: the before-you-post check's result
+function flagsHTML(r) {
+  if (r.flags === undefined || r.flags === null || !r.ep) return "";
+  const n = Number(r.flags);
+  return n ? `<div class="check note"><b class="h">Before you post: ${n} line${n === 1 ? "" : "s"} to look at</b><ul><li><a href="/finish?id=${r.ep}">See ${n === 1 ? "it" : "them"} on the Finish tab</a></li></ul></div>`
+    : `<div class="check ok"><b class="h">Before you post: nothing to look at</b></div>`;
+}
+
 function currentHTML(r) {
   const sub = [r.resolution, r.duration ? dur(r.duration) + " recording" : ""].filter(Boolean).join(" · ");
   let h = `<section class="card ${r.state}"><p class="video">${esc(r.name || "Your video")}</p>` +
@@ -229,7 +237,8 @@ function currentHTML(r) {
       (r.where === "pending" ? `<p class="note">The WorkDrive folder wasn't found on this Mac, so this episode is saved on the Mac for now. It moves to WorkDrive by itself once WorkDrive is found (see the Episodes tab).</p>`
         : r.where === "workdrive" ? `<p class="note">Saved in WorkDrive, in its own episode folder.</p>` : "") +
       (r.original ? `<p class="note">A copy of your recording is in the episode folder. Your original is still where it was: delete it yourself once you've checked the episode. <button class="link" data-act="open" data-what="original" data-id="${esc(r.id)}">Show the original</button></p>` : "") +
-      checkHTML(r) + stepsHTML(r) + `<div class="btns"><button class="primary" data-act="open" data-what="folder" data-id="${esc(r.id)}">Open the episode folder</button>` +
+      flagsHTML(r) + checkHTML(r) + stepsHTML(r) + `<div class="btns"><button class="primary" data-act="open" data-what="folder" data-id="${esc(r.id)}">Open the episode folder</button>` +
+      (r.ep ? `<a class="lbtn" href="/finish?id=${r.ep}">Finish: thumbnails, ums and pauses, your own short</a>` : "") +
       (r.pack ? `<button data-act="open" data-what="pack" data-id="${esc(r.id)}">Content pack: blog, newsletter, email</button>` : "") +
       (r.workdrive ? `<button data-act="open" data-what="workdrive" data-id="${esc(r.id)}">Open the WorkDrive copy</button>` : "") +
       `<a class="lbtn" href="/lab?id=${encodeURIComponent(r.id)}">Sound lab: hear and adjust the sound</a>` +

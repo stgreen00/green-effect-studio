@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Finish · Green Effect Studio</title>
+<link rel="icon" href="/logo.png">
+<style>
+@font-face { font-family: "Anton"; src: url(/fonts/Anton-Regular.ttf); }
+@font-face { font-family: "Montserrat"; src: url(/fonts/Montserrat-SemiBold.ttf); font-weight: 400 600; }
+@font-face { font-family: "Montserrat"; src: url(/fonts/Montserrat-ExtraBold.ttf); font-weight: 700 800; }
+:root { --bg: #000; --panel: #0f110d; --panel2: #171a14; --line: #2a2f24; --ink: #fff; --ink2: #c4c5c8; --ink3: #8d9089;
+  --lime: #a2e743; --green: #61d739; --yellow: #fdfd4f; --bad: #ff6b5e; --cut: #2b1512; color-scheme: dark; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 500 15px/1.5 "Montserrat", -apple-system, sans-serif; overflow-x: clip; }
+.wrap { max-width: 1000px; margin: 0 auto; padding: 28px 20px 60px; }
+header { display: flex; align-items: center; gap: 16px; margin-bottom: 22px; }
+header img { width: 58px; height: auto; flex: none; }
+header h1 { font: 400 30px/1 "Anton", Impact, sans-serif; letter-spacing: .02em; text-transform: uppercase; margin: 0; }
+header h1 span { color: var(--lime); }
+nav.tabs { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+nav.tabs a { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--ink3); text-decoration: none; padding: 5px 10px; border-radius: 99px; border: 1px solid var(--line); }
+nav.tabs a.on { color: #0b1205; background: var(--lime); border-color: var(--lime); }
+nav.tabs a:hover { color: var(--ink); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 20px; margin-bottom: 16px; }
+h2 { font: 400 26px/1.05 "Anton", Impact, sans-serif; text-transform: uppercase; margin: 0 0 6px; letter-spacing: .02em; }
+h3 { font-size: 17px; font-weight: 800; margin: 0 0 4px; overflow-wrap: anywhere; }
+p { margin: 6px 0; }
+.sub { color: var(--ink3); font-size: 14px; }
+button, a.lb { font: 700 14px/1 "Montserrat", sans-serif; min-height: 44px; padding: 0 16px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel2); color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+button:hover, a.lb:hover { border-color: var(--lime); }
+button.pri { background: var(--lime); border-color: var(--lime); color: #0b1205; }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible, .w:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+select { font: 700 14px "Montserrat", sans-serif; min-height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); color: var(--ink); max-width: 100%; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.sp { flex: 1 1 280px; }
+nav.jump { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+nav.jump a { color: var(--ink2); font-weight: 700; font-size: 14px; text-decoration: none; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; flex: 1 1 200px; }
+nav.jump a:hover { border-color: var(--lime); }
+nav.jump small { display: block; font-weight: 600; font-size: 13px; color: var(--ink3); }
+.flag { border-top: 1px solid var(--line); padding: 16px 0; }
+.flag:last-child { padding-bottom: 0; }
+.flag.done { opacity: .6; }
+.tag { font-size: 12px; font-weight: 800; color: var(--yellow); }
+.quote { font-size: 17px; font-weight: 600; margin: 4px 0 8px; overflow-wrap: anywhere; }
+.why b { color: var(--ink); } .why { color: var(--ink2); margin: 3px 0; }
+.th { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px; margin-top: 14px; }
+.th img { width: 100%; aspect-ratio: 16/9; border-radius: 10px; display: block; border: 1px solid var(--line); background: #0b0d09; }
+.th label, .ask label { display: block; font-size: 13px; font-weight: 700; color: var(--ink3); margin: 10px 0 4px; }
+input[type=text], textarea { width: 100%; font: 600 15px/1.4 "Montserrat", sans-serif; min-height: 44px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); color: var(--ink); }
+.th select { width: 100%; }
+.th .row { margin-top: 10px; }
+.cuts { max-height: 460px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; margin: 14px 0; }
+.cut { display: grid; grid-template-columns: 26px 52px minmax(0,1fr) auto; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.cut:last-child { border: 0; }
+.cut input { width: 20px; height: 20px; accent-color: var(--lime); margin: 0; }
+.cut .t { color: var(--ink3); font-variant-numeric: tabular-nums; }
+.cut .say { overflow-wrap: anywhere; color: var(--ink2); }
+.cut .say del { color: #ff9a90; background: var(--cut); padding: 2px 6px; border-radius: 5px; font-weight: 700; }
+.cut .say i { font-style: normal; color: var(--yellow); font-size: 13px; }
+.cut button { min-height: 34px; padding: 0 12px; font-size: 13px; }
+.sum { font-size: 16px; font-weight: 700; } .sum b { color: var(--lime); }
+.match { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-top: 12px; }
+.match p { overflow-wrap: anywhere; }
+.bar { height: 8px; border-radius: 9px; background: var(--panel2); overflow: hidden; margin-top: 10px; }
+.bar i { display: block; height: 100%; background: var(--lime); width: 0; transition: width .4s; }
+.bar.wait i { width: 30%; animation: slide 1.6s infinite ease-in-out; }
+@keyframes slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .bar.wait i { animation: none; width: 100%; opacity: .5; } }
+.msg { font-weight: 700; margin-top: 12px; } .msg.ok { color: var(--lime); } .msg.bad { color: var(--bad); }
+.note { border: 1px solid #6b6a1f; background: #17170a; border-radius: 12px; padding: 10px 14px; margin-top: 12px; font-size: 14px; }
+.empty { text-align: center; padding: 40px 20px; color: var(--ink3); }
+a.in { color: var(--lime); font-weight: 700; }
+dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; padding: 16px; max-width: min(760px, 94vw); width: 100%; }
+dialog::backdrop { background: rgba(0,0,0,.75); }
+dialog video { width: 100%; max-height: 62vh; border-radius: 10px; background: #000; display: block; margin: 10px 0; }
+@media (max-width: 760px) { .th { grid-template-columns: 1fr; } .cut { grid-template-columns: 26px 46px minmax(0,1fr); } .cut .bt { grid-column: 3; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img src="/logo.png" alt="The Green Effect podcast logo">
+    <div>
+      <h1><span>Green Effect</span> Studio</h1>
+      <nav class="tabs"><a href="/">Progress</a><a href="/episodes">Episodes</a><a href="/finish" class="on">Finish</a><a href="/trim">Trim shorts</a><a href="/lab">Sound lab</a></nav>
+    </div>
+  </header>
+  <main id="main"><div class="empty"><b>Loading your episode…</b></div></main>
+</div>
+<dialog id="dlg" aria-labelledby="dt"><h3 id="dt"></h3><div id="dbody"></div><div class="row"><button data-act="close">Close</button></div></dialog>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const mmss = t => { t = Math.round(t || 0); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); };
+const secs = t => t < 60 ? `${Math.round(t)} seconds` : `${Math.floor(t / 60)} min ${Math.round(t % 60)} sec`;
+const many = (n, one, more) => `${n} ${n === 1 ? one : more || one + "s"}`;
+let D = null, ticks = new Set(), msg = {}, timer = 0, asked = "", drafts = {};
+
+async function post(what, q, extra) {
+  const r = await fetch("/api/finish/" + what, { method: "POST", headers: { "Content-Type": "application/json", "X-GES": "1" }, body: JSON.stringify({ id: D.id, q: q || {}, ...extra }) });
+  let d = {}; try { d = await r.json(); } catch (_) {}
+  if (!r.ok || d.error) throw new Error(d.error || "Something went wrong.");
+  return d;
+}
+async function load(id, keep) {
+  try {
+    const r = await fetch("/api/finish" + (id ? "?id=" + encodeURIComponent(id) : ""), { cache: "no-store" });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Couldn't load the episode.");
+    D = d; window.__finish = D;
+    if (D.tighten && !keep) ticks = new Set(D.tighten.cuts.filter(c => D.tighten.applied && c.k !== "line" ? c.in : c.on).map(c => c.id));
+    history.replaceState(null, "", "/finish?id=" + D.id + location.hash);
+    render(); watch();
+  } catch (e) {
+    $("#main").innerHTML = `<section class="card empty"><h2>Finish</h2><p>${esc(e.message)}</p><p><a class="lb" href="/episodes">Go to Episodes</a></p></section>`;
+  }
+}
+
+// The slow jobs run in the background; ask how they're doing until they're done
+function watch() {
+  clearTimeout(timer);
+  const live = Object.values(D.jobs || {}).some(j => j.state === "running");
+  if (live) timer = setTimeout(async () => {
+    try { D.jobs = (await (await fetch("/api/finish/jobs?id=" + D.id, { cache: "no-store" })).json()).jobs; } catch (_) { return watch(); }
+    const done = ["cuts", "short"].filter(w => D.jobs[w] && D.jobs[w].state === "done");
+    if (done.length) {
+      if (done.includes("cuts")) msg.cuts = ["ok", D.jobs.cuts.result.count ? "" : "No ums or long pauses found."];
+      if (done.includes("short")) { const s = D.jobs.short.result; msg.own = ["ok", `Made: ${s.file.slice(0, -4)} (${Math.round(s.length)} seconds), in every size.`, s.n]; await forget("ask"); }
+      for (const w of done) await forget(w);
+      const sel = new Set(ticks); await load(D.id, !done.includes("cuts"));
+      if (done.includes("cuts")) { ticks = new Set([...sel, ...D.tighten.cuts.filter(c => c.on).map(c => c.id)]); render(); }
+    } else { paintJobs(); watch(); }
+  }, 1200);
+  else if (D.making) timer = setTimeout(() => load(D.id, true), 5000);
+}
+const forget = w => post("forget", {}, { job: w }).catch(() => {});
+
+function jobHTML(w, text, long) {
+  const j = (D.jobs || {})[w]; if (!j) return "";
+  if (j.state === "error") return `<p class="msg bad">${esc(j.error)}</p>`;
+  if (j.state !== "running") return "";
+  return `<div data-job="${w}"><p class="sub">${esc(j.note || text)}… ${long || ""}</p><div class="bar${j.p === null ? " wait" : ""}"><i style="${j.p === null ? "" : `width:${100 * j.p}%`}"></i></div></div>`;
+}
+function paintJobs() {
+  let all = false;
+  for (const [w, j] of Object.entries(D.jobs || {})) {
+    const el = document.querySelector(`[data-job="${w}"]`);
+    if (j.state !== "running" || !el) { all = true; continue; }
+    if (j.note) el.querySelector(".sub").textContent = j.note + "…";
+    const b = el.querySelector(".bar"); b.classList.toggle("wait", j.p === null); if (j.p !== null) b.firstElementChild.style.width = 100 * j.p + "%";
+  }
+  if (all) render();
+}
+const running = () => Object.values(D.jobs || {}).some(j => j.state === "running");
+const say = k => msg[k] && msg[k][1] ? `<p class="msg ${msg[k][0]}" role="status">${esc(msg[k][1])}</p>` : "";
+const off = c => c || D.making || D.busy || running() || !D.video ? "disabled" : "";
+
+function render() {
+  const picker = D.episodes.length > 1 ? `<div><label class="sub" for="epsel">Episode</label> <select id="epsel">${D.episodes.map(e => `<option value="${e.id}"${e.id === D.id ? " selected" : ""}>${esc(e.name)}</option>`).join("")}</select></div>` : "";
+  if (D.error) { $("#main").innerHTML = `<section class="card"><div class="row"><div class="sp"><h2>Finish</h2><p>${esc(D.name)}: ${esc(D.error)}</p></div>${picker}</div></section>`; wire(); return; }
+  const f = D.review.flags.filter(x => !x.ok && !x.gone && !x.cut).length, t = D.tighten;
+  $("#main").innerHTML = `
+  <section class="card"><div class="row"><div class="sp"><h2>Finish</h2><p class="sub">${esc(D.name)}: the last touches before you post.</p></div>${picker}</div>
+    ${D.making ? '<p class="note">This episode is being made right now. The buttons work again when it\'s done (see Progress).</p>' : D.busy ? '<p class="note">Another video is being made right now. Some buttons wait until it\'s done.</p>' : ""}
+    ${D.video ? "" : '<p class="note">This episode\'s recording isn\'t there any more, so nothing new can be made from it.</p>'}
+    <nav class="jump"><a href="#check">Before you post<small>${!D.review.done ? "Not checked yet" : f ? many(f, "line") + " to look at" : "Nothing to look at"}</small></a>
+      <a href="#thumbs">Thumbnails<small>${D.thumbs.length ? D.thumbs.length + " to pick from" : "Not made yet"}</small></a>
+      <a href="#tighten">Ums and pauses<small>${t.applied ? secs(t.saved) + " taken out" : t.found ? many(t.cuts.length, "cut") + " to go over" : "Not looked for yet"}</small></a>
+      <a href="#own">Your own short<small>${D.own.length ? many(D.own.length, "made", "made") : "Ask for any part"}</small></a></nav></section>
+  ${checkHTML()}${thumbsHTML()}${tightHTML()}${ownHTML()}`;
+  wire();
+}
+
+function checkHTML() {
+  const R = D.review;
+  return `<section class="card" id="check"><h2>Before you post</h2>
+  ${!R.done ? '<p class="sub">This episode was made before this check existed (or it didn\'t work that time). Remake it on the Episodes tab to get it.</p>'
+    : !R.flags.length ? '<p class="msg ok">Nothing to look at.</p><p class="sub">No promises, client details or odd numbers stood out.</p>'
+    : '<p class="sub">Lines worth a second look. Nothing is changed unless you say so.</p>' + R.flags.map(f => `
+    <div class="flag${f.ok || f.gone ? " done" : ""}"><span class="tag">${esc(f.label)} · ${mmss(f.at)}</span>
+      <p class="quote">“${esc(f.quote)}”</p><p class="why"><b>Why:</b> ${esc(f.why)}</p><p class="why"><b>Idea:</b> ${esc(f.fix)}</p>
+      ${f.gone ? '<p class="msg ok">Taken out of the episode.</p>' : f.cut ? '<p class="msg">Added to your cuts. Press “Make the episode again” below to take it out.</p>' : ""}
+      ${f.shorts.length ? `<p class="why">It's also in ${f.shorts.map(n => `<a class="in" href="/trim?id=${D.id}&n=${n}">short ${n}</a>`).join(", ")}: trim it there.</p>` : ""}
+      <div class="row" style="margin-top:10px"><button data-act="hear" data-n="${f.id}" ${D.video ? "" : "disabled"}>▶ Hear it</button>
+        ${f.gone ? "" : `<button data-act="leave" data-n="${f.id}" data-v="${f.cut ? 0 : 1}" ${off()}>${f.cut ? "Keep it in the episode" : "Cut it from the episode"}</button>`}
+        ${f.gone || f.cut ? "" : `<button data-act="fine" data-n="${f.id}" data-v="${f.ok ? 0 : 1}">${f.ok ? "Look at it again" : "Fine as it is"}</button>`}</div></div>`).join("")}
+  ${say("check")}<p class="sub" style="margin-top:14px">A second pair of eyes, not legal or compliance advice.</p></section>`;
+}
+
+const words = s => s.trim().split(/\s+/).filter(Boolean);
+const plain = s => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+const opts = (text, hl) => { const h = hl.split(/\s+/).map(plain); return words(text).map(w => `<option${h.includes(plain(w)) ? " selected" : ""}>${esc(w)}</option>`).join(""); };
+function thumbsHTML() {
+  return `<section class="card" id="thumbs"><h2>Thumbnails</h2>
+  ${!D.thumbs.length ? '<p class="sub">None yet. Remake this episode on the Episodes tab to get 3.</p>' : `<p class="sub">Pick one and upload it to YouTube with your episode. They're in the episode folder.</p>
+  <div class="th">${D.thumbs.map(t => { const d = drafts[t.n] || t; return `<div><img src="/api/finish/photo/${D.id}/${t.n}?v=${t.v}" alt="Thumbnail ${t.n}: ${esc(t.text)}">
+    <label for="tt${t.n}">Words</label><input type="text" id="tt${t.n}" data-t="${t.n}" maxlength="60" value="${esc(d.text)}">
+    <label for="th${t.n}">Word in colour</label><select id="th${t.n}" data-h="${t.n}">${opts(d.text, d.highlight)}</select>
+    <div class="row"><button class="pri" data-act="words" data-n="${t.n}" ${off()}>Use these words</button><button data-act="photo" data-n="${t.n}" ${off(t.photos < 2)}>Different photo</button></div></div>`; }).join("")}</div>`}
+  ${say("thumbs")}</section>`;
+}
+
+const chosen = () => D.tighten.cuts.filter(c => ticks.has(c.id));
+function unionLen(cs) { let end = -1, sum = 0; for (const c of [...cs].sort((a, b) => a.s - b.s)) { const s = Math.max(c.s, end); if (c.e > s) { sum += c.e - s; end = c.e; } } return sum; }
+function sumHTML() {
+  const cs = chosen(), n = k => cs.filter(c => c.k === k).length, parts = [];
+  if (n("um")) parts.push(many(n("um"), "um")); if (n("pause")) parts.push(many(n("pause"), "long pause")); if (n("line")) parts.push(many(n("line"), "line"));
+  return cs.length ? `${parts.join(", ")} ticked: <b>${secs(unionLen(cs))} shorter</b>` : "Nothing ticked.";
+}
+const same = () => D.tighten.cuts.every(c => ticks.has(c.id) === c.in);
+function tightHTML() {
+  const T = D.tighten, dis = off();
+  const rows = T.cuts.map(c => `<div class="cut"><input type="checkbox" data-c="${c.id}" ${ticks.has(c.id) ? "checked" : ""} aria-label="Cut ${esc(c.say)} at ${mmss(c.at)}">
+    <span class="t">${mmss(c.at)}</span><span class="say">…${esc(c.before)} <del>${c.k === "pause" ? esc(c.say) + " of silence" : esc(c.say)}</del> ${esc(c.after)}…${c.close ? " <i>Runs into the next word: listen first</i>" : ""}</span>
+    <span class="row bt"><button data-act="play1" data-c="${c.id}" data-v="0" ${D.video ? "" : "disabled"}>▶ Before</button><button data-act="play1" data-c="${c.id}" data-v="1" ${D.video ? "" : "disabled"}>▶ After</button></span></div>`).join("");
+  return `<section class="card" id="tighten"><h2>Ums and long pauses</h2>
+  <p class="sub">For the full episode. Each cut makes a small jump in the picture, so listen to the sample before you decide.</p>
+  ${T.applied ? `<p class="msg ok">Your episode is ${secs(T.saved)} shorter now.</p>` : ""}
+  ${T.cuts.length ? `<div class="row" style="margin-top:12px"><button data-act="all">Tick all</button><button data-act="none">Untick all</button></div><div class="cuts">${rows}</div><p class="sum" id="sum">${sumHTML()}</p>
+  <div class="row" style="margin-top:12px"><button data-act="sample" ${D.video ? "" : "disabled"}>▶ Play a half-minute sample</button>
+    <button class="pri" id="applyb" data-act="apply" ${off(same())}>Make the episode again</button></div>
+  <p class="help sub">Replaces both full episodes, the MP3 and the captions file, and moves the chapter times. Your recording and your shorts stay as they are. Untick everything and press it again to put it all back.</p>` : ""}
+  ${T.found ? "" : `<div class="row" style="margin-top:12px"><button class="${T.cuts.length ? "" : "pri"}" data-act="find" ${dis}>Find ums and long pauses</button></div>`}
+  ${jobHTML("cuts", "Listening for ums", "This takes a few minutes for a long episode.")}${say("cuts")}</section>`;
+}
+
+function ownHTML() {
+  const j = (D.jobs || {}).ask, r = j && j.state === "done" ? j.result : null;
+  return `<section class="card ask" id="own"><h2>Make your own short</h2>
+  <label for="want">What should it be about?</label>
+  <textarea id="want" rows="2" maxlength="400" placeholder="The part about renewals">${esc(asked || (r ? r.request : ""))}</textarea>
+  <div class="row" style="margin-top:10px"><button class="pri" data-act="ask" ${D.making || running() ? "disabled" : ""}>Find it</button><span class="sub">You can add a length, like “about 30 seconds”.</span></div>
+  ${jobHTML("ask", "Claude is looking through the episode", "Usually under a minute.")}
+  ${r ? (r.matches.length ? r.matches.map((m, i) => `<div class="match"><h3>${esc(m.title)}</h3><p class="sub">${Math.round(m.length)} seconds, from ${mmss(m.from)} to ${mmss(m.to)} · ${esc(m.why)}</p><p>${esc(m.text)}</p>
+    <button class="pri" data-act="make" data-n="${i}" ${off()}>Make this short</button></div>`).join("") : '<p class="msg">Nothing in this episode matches that. Try other words.</p>') : ""}
+  ${jobHTML("short", "Making the short", "Usually under a minute.")}${say("own")}
+  ${msg.own && msg.own[2] ? `<p><a class="in" href="/trim?id=${D.id}&n=${msg.own[2]}">Watch or trim it</a></p>` : ""}</section>`;
+}
+
+function wire() {
+  const es = $("#epsel"); if (es) es.onchange = () => { msg = {}; drafts = {}; asked = ""; load(es.value); };
+}
+async function play(title, q) {
+  $("#dt").textContent = title; $("#dbody").innerHTML = '<p class="sub">Making the clip…</p><div class="bar wait"><i></i></div>';
+  if (!$("#dlg").open) $("#dlg").showModal();
+  try {
+    const r = await post("sample", q);
+    if ($("#dlg").open) $("#dbody").innerHTML = `<video controls autoplay playsinline src="/api/finish/sample/${D.id}/${r.key}"></video>`;
+  } catch (e) { $("#dbody").innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; }
+}
+$("#dlg").addEventListener("close", () => { $("#dbody").innerHTML = ""; });
+
+document.addEventListener("input", ev => {
+  const t = ev.target;
+  if (t.dataset.t) { const n = t.dataset.t, s = $("#th" + n), was = s.value; s.innerHTML = opts(t.value, was); drafts[n] = { text: t.value, highlight: s.value }; }
+  if (t.dataset.h) drafts[t.dataset.h] = { text: $("#tt" + t.dataset.h).value, highlight: t.value };
+  if (t.id === "want") asked = t.value;
+  if (t.dataset.c && t.type === "checkbox") { t.checked ? ticks.add(+t.dataset.c) : ticks.delete(+t.dataset.c); $("#sum").innerHTML = sumHTML(); $("#applyb").disabled = !!off(same()); }
+});
+document.addEventListener("keydown", ev => { if (ev.target.id === "want" && ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); const b = document.querySelector('[data-act="ask"]'); if (!b.disabled) b.click(); } });
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-act]"); if (!b || b.disabled) return;
+  const act = b.dataset.act, n = +b.dataset.n, ids = [...ticks];
+  const start = async (what, q, key) => { delete msg[key]; await post(what, q); D.jobs = { ...D.jobs, [what]: { state: "running", p: null, note: "" } }; render(); watch(); };
+  const key = { fine: "check", leave: "check", words: "thumbs", photo: "thumbs", ask: "own", make: "own" }[act] || "cuts";
+  try {
+    if (act === "close") $("#dlg").close();
+    else if (act === "hear") play("In your episode", { line: n });
+    else if (act === "play1") { const c = D.tighten.cuts.find(x => x.id === +b.dataset.c); play(b.dataset.v === "1" ? "After: with the cut" : "Before: as you said it", { id: c.id, ids, cut: b.dataset.v === "1" }); }
+    else if (act === "sample") play("How your episode will sound and look", { ids });
+    else if (act === "all" || act === "none") { ticks = new Set(act === "all" ? D.tighten.cuts.map(c => c.id) : []); render(); }
+    else if (act === "fine" || act === "leave") {
+      delete msg.check; b.disabled = true;
+      await post("flag", { id: n, [act === "fine" ? "ok" : "cut"]: b.dataset.v === "1" });
+      if (act === "leave") b.dataset.v === "1" ? ticks.add(100000 + n) : ticks.delete(100000 + n);
+      await load(D.id, true);
+    }
+    else if (act === "words" || act === "photo") {
+      delete msg.thumbs; const text = b.textContent; b.disabled = true; b.textContent = "Making it…";
+      try { await post("thumb", { n, text: $("#tt" + n).value, highlight: $("#th" + n).value, next: act === "photo" }); } finally { b.textContent = text; b.disabled = false; }
+      delete drafts[n]; await load(D.id, true);
+    }
+    else if (act === "find") await start("cuts", {}, "cuts");
+    else if (act === "ask") { asked = $("#want").value; await start("ask", { text: asked }, "own"); }
+    else if (act === "make") await start("short", D.jobs.ask.result.matches[n], "own");
+    else if (act === "apply") {
+      if (!confirm((ids.length ? "Make the full episode again with these cuts?" : "Put everything back and make the full episode again?") + "\n\nThe new episode, MP3 and captions replace the ones in the episode folder. Your recording and shorts stay as they are.")) return;
+      b.disabled = true; await post("apply", { ids }); location.href = "/";
+    }
+  } catch (e) { msg[key] = ["bad", e.message]; render(); }
+});
+
+load(new URLSearchParams(location.search).get("id"));
+}
+</script>
+</body>
+</html>

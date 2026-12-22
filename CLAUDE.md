@@ -35,6 +35,11 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 | `trim.py` / `trim.html` | Trim shorts tab (1.10.0): cut words out of a finished short. See 1.10.0. |
 | `check.py` | Recording check (1.12.0): distortion, level, noise, hum, room echo, at the start of step 1. See 1.12.0. |
 | `content.py` | Content pack (1.12.0): blog post, newsletter blurb and email on one page with Copy buttons. See 1.12.0. |
+| `finish.py` / `finish.html` | Finish tab (1.13.0): the page and its command-line backend. Uses the four files below. See 1.13.0. |
+| `review.py` | Before-you-post check + thumbnail words, one Claude call (1.13.0). |
+| `thumbs.py` | 3 YouTube thumbnails (1.13.0). Pillow, installed on first use. |
+| `tighten.py` | Finds ums and long pauses, maps times through cuts, cuts sound and picture (1.13.0). |
+| `own.py` | Make your own short (1.13.0), and `Episode`, what the Finish tab knows about an episode. |
 | `assets/intro/`, `tools/intro/` | Intro/outro styles (video + music, CC0) and the dev-only generator. See 1.12.0. |
 | `ai_sound.py` | AI cleanup (1.8.0): Sidon speech restoration (noise + room echo), installs torch/transformers on first use. See 1.8.0. |
 | `update.sh` | Self-updater (see above). |
@@ -164,6 +169,19 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - **Recording check:** `recording_check`. `check.measure()` + `judge()` → ok / note / redo, in the status (`check`) and `.work/check.json`; `redo` also sends a notification so he can stop and re-record early. With AI cleanup on, noise, hum and echo are never more than a note. Thresholds were set on 12 public-domain voices with added faults and checked on 6 others: no false alarms on dry or lightly echoey ones. **Never tried on his own recordings**: if it nags on a recording that sounds fine to him, loosen the threshold in `judge()`.
 - Tested here (fake HOME, real Claude CLI): full runs with each style (720p, 4K variable frame rate, vertical); sound and picture stay within a frame of the source all the way through; remake with `none` (stream copy, times back to 0, trim kept in all sizes, content pack reused); undo all cuts in all sizes; Claude failing for the content pack only (episode still finishes); captioned shorts in all sizes; rename with a content pack; Playwright on the Done card, a "redo" check at 390 px and the Copy buttons.
 - Untested on a real Mac: three videotoolbox encodes at once, copy buttons in Safari.
+
+## 1.13.0 (22 Dec 2026): Finish tab (thumbnails, ums, own shorts, before-you-post check)
+- He picked 1-4 from the second top-10 list, built on a branch. **Not released until he says go.** He hadn't tried 1.12 on his Mac yet either.
+- **Page** `/finish?id=<episode id>`: `GET /api/finish` runs `finish.py info`. Quick actions (`flag`, `sample`, `thumb`) answer directly; slow ones (`cuts`, `ask`, `short`) run as `JOBS` in `progress.py`, polled at `/api/finish/jobs`. `apply` starts `run.sh` with `--tighten`. Refused (409) while the episode is being made. The client sends ids, never paths. Logs: `logs/finish-<action>.log`.
+- **Data files** (Studio data + `.work`; `Episode.write` writes both): `review.json`, `thumbs.json`, `tighten.json`, `own.json`.
+- **Times:** everything is stored in recording time. `tighten.new_time(t, cuts) + intro` gives the time in the finished episode (`intro` is kept in episode.json).
+- **Ums:** Whisper leaves them out, so `listen()` transcribes again with a prompt full of ums. On 2 minutes of labelled meeting speech: 0 of 67 found normally, 50 of 67 with the prompt, 46 of the 48 reported were real. Ums that run into the next word are listed but not ticked. Pauses over `tighten.pause_seconds` shrink to `keep_seconds`.
+- **`--tighten`** remakes only the full episode with `tighten.json`'s `applied` ranges; every later remake keeps them. Chapters, SRT, transcript and the shorts' "from … to … in the episode" lines move (`trim.move_times`). Shorts are never cut by it.
+- **Before-you-post check:** quotes that aren't in the transcript are dropped. Kinds: promise, client, number. Config `before_you_post`. Never call it compliance advice.
+- **Thumbnails:** sharp frames, eyes open, facing the camera (YuNet). Only crop and slight contrast: never alter his face. Fallback words come from the shorts' hooks. Config `thumbnails.make`. Pillow isn't in `requirements.txt` on purpose: a change there upgrades every library on his Mac.
+- **Own shorts** get the next number, "your pick" in the notes, and come back after Claude's picks in a remake unless he deleted the file.
+- Any failure in the check or the thumbnails is only logged: the episode always finishes.
+- Tested here: 60 cuts at 29.97 fps and variable frame rate (sound and picture within a frame or so, no drift), a full run, tighten, put back, own short, remake, rename, Claude failing, bad requests, Playwright at 1100 and 390 px. Untested on a real Mac: `listen()` with mlx-whisper, the Pillow install, videotoolbox with cuts, the clips in Safari.
 
 ## Testing (Linux container)
 - Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.

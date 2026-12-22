@@ -82,14 +82,15 @@ def save_state(sdir: Path, name: str, st: dict) -> None:
     os.replace(tmp, state_path(sdir, name))
 
 
-def write_state(sdir: Path, name: str, title: str, words: list[dict], length: float, frm: float, to: float) -> None:
+def write_state(sdir: Path, name: str, title: str, words: list[dict], length: float, frm: float, to: float,
+                raw: list | None = None) -> None:
     """A freshly made short: nothing cut yet. An older original of the same name is stale now."""
     for sub in ("", *(x for x, _, _ in S.SIZES.values())):
         (originals(sdir) / sub / name).unlink(missing_ok=True)
     words = [{"w": w["w"], "s": round(w["s"], 3), "e": round(w["e"], 3)} for w in words]
     save_state(sdir, name, {"v": 1, "file": name, "title": title, "words": words, "length": round(length, 3),
                             "from": frm, "to": to, "cut": [], "a": 0, "b": len(words) - 1,
-                            "edited": False, "now": round(length, 3)})
+                            "edited": False, "now": round(length, 3), "raw": raw})   # raw (1.13): in the recording
 
 
 # ───────────────────────── the cut math (trim.html does the same for its preview) ─────────────────────────
@@ -345,6 +346,37 @@ def reapply(folder: Path, old: dict, log=print) -> dict:
             done[name] = r["length"]
             log(f"  ✓ Kept your trim on {name} ({r['length']:.0f}s)")
     return done
+
+
+def move_times(folder: Path, words: list[dict], data: dict, cfg: dict, duration: float, vid: float, cuts, off: float,
+               notes: str = "") -> str:
+    """1.13: the full episode got shorter or longer (ums and pauses out, or back in), so "from 3:10 to 3:52 in the
+    episode" moves with it, in every short's transcript and in the notes' shorts section (returned)."""
+    sdir = folder / "Shorts"
+    names = short_files(sdir) if sdir.is_dir() else []
+    picks = sorted(data.get("shorts", []), key=lambda x: -int(x.get("score", 0)))
+    picks = [p for p in picks if float(p["start"]) < duration][: S.shorts_target(cfg, duration)]
+    planned = {S.short_name(n, sh): sh for n, sh in enumerate(picks, 1)}
+    for name in names:
+        st = load_state(sdir, name)
+        raw = st.get("raw")
+        if st and not raw and name in planned:
+            tl = S.short_timeline(planned[name], words, vid, cfg)
+            raw = [tl["s0"], tl["s1"]] if tl else None
+        if not raw:
+            continue
+        frm, to = (S.tighten.new_time(t, cuts) + off for t in raw)
+        span = f"from {S.mmss(frm)} to {S.mmss(to)} in the episode"
+        txt = sdir / f"{name[:-4]}.txt"
+        if txt.exists():
+            txt.write_text(re.sub(r"from [\d:]+ to [\d:]+ in the episode", span, txt.read_text(), count=1))
+        notes = re.sub(r"(### " + re.escape(name[:-4]) + r"\n- Length: [^\n]*?)from [\d:]+ to [\d:]+ in the episode",
+                       lambda m: m.group(1) + span, notes, count=1)
+        st.update(**{"from": frm, "to": to, "raw": raw})
+        save_state(sdir, name, st)
+    if names:
+        refresh_all_txt(sdir)
+    return notes
 
 
 def main() -> None:

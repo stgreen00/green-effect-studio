@@ -108,7 +108,7 @@ a.lb:hover { border-color: var(--lime); }
     <img src="/logo.png" alt="The Green Effect podcast logo">
     <div>
       <h1><span>Green Effect</span> Studio</h1>
-      <nav class="tabs"><a href="/">Progress</a><a href="/episodes" class="on">Episodes</a><a href="/trim">Trim shorts</a><a href="/lab">Sound lab</a></nav>
+      <nav class="tabs"><a href="/">Progress</a><a href="/episodes" class="on">Episodes</a><a href="/finish">Finish</a><a href="/trim">Trim shorts</a><a href="/lab">Sound lab</a></nav>
     </div>
   </header>
   <main id="main"><div class="empty"><b>Loading…</b></div></main>
@@ -130,6 +130,7 @@ const PARTS = {
   srt: ["Captions (SRT)", ""],
   notes: ["Show Notes", ""],
   pack: ["Content Pack", "Blog post, newsletter blurb and email"],
+  thumbs: ["Thumbnails", "The 3 YouTube thumbnails"],
   shorts: ["Shorts", "The shorts in every size, and their transcripts"],
   test: ["Sound test", "Sound test clips"],
   lab: ["Sound lab", "The one-minute tracks for the Sound lab"],
@@ -263,6 +264,7 @@ function epRow(e) {
     : [`<button data-act="open" data-id="${e.id}" data-k="folder">Open folder</button>`,
        has("cap") ? L("cap", "Full episode") : L("raw", "Full episode"), L("mp3", "MP3"), L("notes", "Show notes"), L("pack", "Content pack"),
        has("shorts") ? `<button data-act="open" data-id="${e.id}" data-k="shorts">Shorts${e.shorts ? " (" + e.shorts + ")" : ""}</button>` : "",
+       e.finished && !e.making ? `<a class="lb" href="/finish?id=${encodeURIComponent(e.id)}">Finish</a>` : "",
        e.shorts && !e.making ? `<a class="lb" href="/trim?id=${encodeURIComponent(e.id)}">Trim shorts</a>` : "",
        e.workdrive ? `<button data-act="open" data-id="${e.id}" data-k="wd">WorkDrive</button>` : "",
        L("test", "Sound test"),

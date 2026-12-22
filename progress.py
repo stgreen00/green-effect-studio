@@ -100,6 +100,8 @@ def runs() -> list[dict]:
         if not d or d.get("hidden"):              # 1.11.1: removed from the list with × / Clear history
             continue
         d["id"] = p.stem
+        if d.get("state") == "done" and d.get("out") and d.get("mode") != "soundtest" and os.path.isdir(d["out"]):
+            d["ep"] = library.ep_id(d["out"])     # 1.13: for the Finish tab
         if d.get("state") == "running" and d.get("pid") and not alive(d["pid"]) \
                 and time.time() - float(d.get("updated", 0)) > 20:
             d.update(state="failed", error="The app stopped part-way (did the Mac shut down or restart?). "
@@ -117,6 +119,11 @@ def runs() -> list[dict]:
 
 def busy() -> bool:
     return any(r.get("state") in ("running", "queued") for r in runs())
+
+
+def working() -> bool:
+    """Something that must not be cut off by the idle timer (1.13: the Finish tab's slow jobs count too)."""
+    return busy() or any(j["state"] == "running" for j in list(JOBS.values()))
 
 
 # ───────────────────────── sound lab ─────────────────────────
@@ -461,6 +468,108 @@ def short_thumb(eid: str, n: str) -> Path | None:
     return jpg if jpg.exists() else None
 
 
+# ───────────────────────── finish (1.13) ─────────────────────────
+
+JOBS: dict[tuple[str, str], dict] = {}     # (episode, what) -> {state, p, note, result | error}: the slow ones
+SLOW = ("cuts", "ask", "short")            # run in the background; the page polls /api/finish
+QUICK = ("flag", "sample", "thumb")
+
+
+def finish_run(args: list, on_line=None) -> tuple[dict, int]:
+    env = {k: v for k, v in os.environ.items() if k not in ("GES_STATUS", "GES_IDS", "GES_STUDIO_ARGS")}
+    bin_dir = APP / "bin"
+    if (bin_dir / "ffmpeg").exists():
+        env.setdefault("GES_FFMPEG", str(bin_dir / "ffmpeg"))
+        env.setdefault("GES_FFPROBE", str(bin_dir / "ffprobe"))
+    log = APP / "logs" / f"finish-{args[0]}.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    last = ""
+    with log.open("w") as err:
+        p = subprocess.Popen([sys.executable, str(APP / "finish.py"), *args], env=env, stdout=subprocess.PIPE,
+                             stderr=err, text=True)
+        for ln in p.stdout:
+            if ln.startswith("P ") and on_line:
+                on_line(ln[2:].rstrip("\n"))
+            elif ln.strip():
+                last = ln
+        p.wait()
+    try:
+        d = json.loads(last)
+        return d, 400 if d.get("error") else 200
+    except ValueError:
+        tail = " / ".join(log_tail(str(log), 2))[-300:]
+        return {"error": "That didn't work. " + (tail or "Try again.")}, 500
+
+
+def finish_job(eid: str, what: str, args: list, lock: bool) -> None:
+    job = JOBS[(eid, what)] = {"state": "running", "p": None, "note": "", "started": time.time()}
+
+    def line(ln: str) -> None:
+        frac, _, note = ln.partition(" ")
+        job.update(p=float(frac) if frac else None, note=note)
+
+    def work() -> None:
+        try:
+            if lock:
+                with TRIM_LOCK:
+                    d, _ = finish_run(args, line)
+            else:
+                d, _ = finish_run(args, line)
+        except Exception as e:  # noqa: BLE001
+            d = {"error": str(e)[-300:]}
+        job.update(state="error" if d.get("error") else "done", result=d, error=d.get("error", ""))
+    threading.Thread(target=work, daemon=True).start()
+
+
+def finish_data(eid: str) -> tuple[dict, int]:
+    cfg = library.config()
+    eps = [e for e in library.scan(cfg)["episodes"] if not e.get("missing") and e.get("finished")]
+    eps.sort(key=lambda e: (e.get("date") or 0, e.get("finished") or 0), reverse=True)
+    pick = next((e for e in eps if e["id"] == eid), None) if eid else (eps[0] if eps else None)
+    if not pick:
+        return {"error": "No finished episodes yet. Drop a video on the app first." if not eid
+                else "That episode isn't there any more."}, 404
+    d, code = finish_run(["info", pick["folder"]])
+    if code != 200:
+        d["name"] = pick["name"]
+    d.update(id=pick["id"], making=being_made(pick["folder"]), busy=busy(),
+             jobs={w: j for (e, w), j in list(JOBS.items()) if e == pick["id"]},
+             episodes=[{"id": e["id"], "name": e["name"]} for e in eps])
+    return d, 200
+
+
+def finish_post(what: str, body: dict) -> tuple[dict, int]:
+    eid = str(body.pop("id", ""))
+    if what == "forget":                                  # the page has shown a job's answer
+        job = JOBS.get((eid, str(body.get("job", ""))))
+        if job and job["state"] != "running":
+            JOBS.pop((eid, body["job"]), None)
+        return {"ok": True}, 200
+    e = library.find(eid, library.config())
+    if not e or e.get("missing"):
+        return {"error": "That episode isn't there any more."}, 404
+    if being_made(e["folder"]):
+        return {"error": "This episode is being made right now. Try again when it's done."}, 409
+    args = [what, e["folder"], json.dumps(body.get("q", {}))]
+    if what in SLOW:
+        if any(j["state"] == "running" for (x, _), j in list(JOBS.items()) if x == eid):
+            return {"error": "One thing at a time: wait for the other one to finish."}, 409
+        if what != "ask" and busy():
+            return {"error": "Wait until the current video is finished."}, 409
+        finish_job(eid, what, args, lock=what == "short")
+        return {"ok": True}, 200
+    if what in QUICK:
+        return finish_run(args)
+    if what == "apply":
+        if busy() or any(j["state"] == "running" for (x, _), j in list(JOBS.items()) if x == eid):
+            return {"error": "Wait until the current work is finished."}, 409
+        d, code = finish_run(args)
+        if code == 200:
+            spawn_run([d["video"]], "--tighten")
+        return d, code
+    return {"error": "not found"}, 404
+
+
 def spawn_run(videos: list[str], extra: str = "") -> None:
     env = {k: v for k, v in os.environ.items() if k not in ("GES_STATUS", "GES_UPDATED", "GES_IDS", "GES_STUDIO_ARGS")}
     if extra:
@@ -564,6 +673,27 @@ class Handler(BaseHTTPRequestHandler):
             q = dict(kv.partition("=")[::2] for kv in (self.path.split("?", 1) + [""])[1].split("&") if kv)
             info, code = shorts_data(re.sub(r"[^0-9a-f]", "", q.get("id", "")))
             return self.send_json(info, code)
+        if path in ("/finish", "/finish.html"):
+            return self.send(200, (APP / "finish.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/api/finish":
+            LAST_POLL = time.time()
+            q = dict(kv.partition("=")[::2] for kv in (self.path.split("?", 1) + [""])[1].split("&") if kv)
+            info, code = finish_data(re.sub(r"[^0-9a-f]", "", q.get("id", "")))
+            return self.send_json(info, code)
+        if path == "/api/finish/jobs":
+            LAST_POLL = time.time()
+            q = dict(kv.partition("=")[::2] for kv in (self.path.split("?", 1) + [""])[1].split("&") if kv)
+            return self.send_json({"jobs": {w: j for (e, w), j in list(JOBS.items()) if e == q.get("id")}})
+        m = re.fullmatch(r"/api/finish/(photo|sample)/([0-9a-f]+)/([0-9a-f]+)", path)
+        if m:
+            e = library.find(m[2], library.config())
+            if e and not e.get("missing"):
+                if m[1] == "sample":
+                    f = library.scratch_for(e["folder"]) / ".samples" / f"{m[3]}.mp4"
+                else:
+                    f = next(iter(Path(e["folder"]).glob(f"* - Thumbnail {m[3][:1]}.jpg")), Path("/nonexistent"))
+                if f.is_file():
+                    return self.send_file(f, "video/mp4" if m[1] == "sample" else "image/jpeg")
         if path.startswith("/api/thumb/"):
             eid, _, n = path[len("/api/thumb/"):].partition("/")
             f = short_thumb(re.sub(r"[^0-9a-f]", "", eid), n)
@@ -632,6 +762,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "hidden": n})
         if path.startswith("/api/library/"):
             res, code = library_post(path, body)
+            return self.send_json(res, code)
+        if path.startswith("/api/finish/"):
+            res, code = finish_post(path[len("/api/finish/"):], body)
             return self.send_json(res, code)
         if path == "/api/shorts/save":
             e = library.find(str(body.get("id", "")), library.config())
@@ -703,7 +836,7 @@ def serve() -> None:
     def idle_watch():
         while True:
             time.sleep(60)
-            if time.time() - max(LAST_HIT, LAST_POLL) > IDLE_EXIT and not busy():
+            if time.time() - max(LAST_HIT, LAST_POLL) > IDLE_EXIT and not working():
                 return stop()
 
     signal.signal(signal.SIGTERM, stop)

@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 import library
+import tighten
 
 APP = Path(__file__).resolve().parent
 ASSETS = APP / "assets"
@@ -1117,7 +1118,9 @@ def bookend_video(b: dict, first_input: int, W: int, H: int, info: dict) -> tupl
 
 
 def render_episode(src: Path, info: dict, clean: Path, words: list[dict], work: Path, out: Path,
-                   cfg: dict, limit: float | None, stem: str) -> list[Path]:
+                   cfg: dict, limit: float | None, stem: str, cuts: list | None = None) -> list[Path]:
+    """cuts (1.13): time ranges of the recording to leave out (tighten.py). `words` are already on the shorter
+    timeline; the sound and the picture are cut here, by the same amounts."""
     made = []
     lim = ["-t", limit] if limit else []
     e = cfg["episode"]
@@ -1126,12 +1129,19 @@ def render_episode(src: Path, info: dict, clean: Path, words: list[dict], work: 
     # With an intro (1.12) the picture is re-encoded, so both versions, the MP3, the captions file and the
     # chapters all share one timeline. The untouched recording is in the episode folder either way.
     b = bookends(cfg)
-    ext = ".mp4" if b or info["vcodec"] in ("h264", "hevc") else ".mov"
+    ext = ".mp4" if b or cuts or info["vcodec"] in ("h264", "hevc") else ".mov"
     clean_vid = out / f"{stem} - Full Episode (no captions){ext}"
     log("Full episode, no captions (original video + cleaned audio)…")
     end_t = limit or info["duration"]
     STATUS.progress(0.0, "Episode without captions")
-    offset, whole, p1 = 0.0, end_t, 0.08
+    offset, p1, pre = 0.0, 0.08, ""
+    if cuts:
+        rate = info["rate"] if 10 <= info["fps"] <= 121 else "30"
+        clean = tighten.cut_wav(clean, work / "tight.wav", cuts)
+        end_t -= tighten.removed(cuts)
+        pre = f"{tighten.video_filter(cuts)},fps={rate},"
+        log(f"Leaving out {len(cuts)} ums, pauses and lines you ticked ({tighten.removed(cuts):.0f} seconds)…")
+    whole = end_t
     if b:
         offset, p1 = float(b["intro"]), 0.35
         whole = offset + end_t + float(b["outro"])
@@ -1140,9 +1150,15 @@ def render_episode(src: Path, info: dict, clean: Path, words: list[dict], work: 
         W0, H0 = info["width"] // 2 * 2, info["height"] // 2 * 2
         extra, join = bookend_video(b, 2, W0, H0, info)
         ff(lim + ["-i", src, "-i", clean, *extra, "-filter_complex",
-                  f"[0:v]scale={W0}:{H0},setsar=1,format=yuv420p[epi];{join}", "-map", "[v]", "-map", "1:a:0",
+                  f"[0:v]{pre}scale={W0}:{H0},setsar=1,format=yuv420p[epi];{join}", "-map", "[v]", "-map", "1:a:0",
                   *venc(max(H0, 1080)), "-c:a", "aac", "-b:a", "192k", "-t", f"{whole:.3f}",
                   "-movflags", "+faststart", clean_vid], total=whole, span=(0.0, p1))
+    elif cuts:
+        p1 = 0.35
+        W0, H0 = info["width"] // 2 * 2, info["height"] // 2 * 2
+        ff(lim + ["-i", src, "-i", clean, "-filter_complex", f"[0:v]{pre}scale={W0}:{H0},setsar=1,format=yuv420p[v]",
+                  "-map", "[v]", "-map", "1:a:0", *venc(max(H0, 1080)), "-c:a", "aac", "-b:a", "192k",
+                  "-t", f"{whole:.3f}", "-movflags", "+faststart", clean_vid], total=whole, span=(0.0, p1))
     else:
         ff(lim + ["-i", src, "-i", clean, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
                   "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", clean_vid],
@@ -1189,7 +1205,7 @@ def render_episode(src: Path, info: dict, clean: Path, words: list[dict], work: 
 
     lg = e.get("logo", {})
     inputs, n_in = lim + ["-i", src, "-i", clean], 2
-    vf = f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1[base];"
+    vf = f"[0:v]{pre}scale={W}:{H}:flags=lanczos,setsar=1[base];"
     if lg.get("show") and (ASSETS / "logo.png").exists():
         lh = round(H * lg["height_pct"] / 100)
         pad = round(lh * 0.08)
@@ -1338,7 +1354,7 @@ def short_ass(path: Path, sh: dict, clip_words: list[dict], total: float, s: dic
 
 
 def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, clean: Path, work: Path,
-                 outdir: Path, cfg: dict, of: int = 1) -> Path | None:
+                 outdir: Path, cfg: dict, of: int = 1, cuts: list | None = None) -> Path | None:
     s = cfg["shorts"]
     tl = short_timeline(sh, words, info["duration"], cfg)
     if not tl:
@@ -1380,13 +1396,14 @@ def render_short(n: int, sh: dict, words: list[dict], src: Path, info: dict, cle
     STATUS.progress((n - 1) / of, f"Short {n} of {of}: {sh.get('title', '')}".strip(": "))
     ff(["-ss", f"{A:.3f}", "-t", f"{D:.3f}", "-i", src, "-ss", f"{A:.3f}", "-t", f"{D:.3f}", "-i", clean,
         "-filter_complex", fc, *maps], cwd=work, total=total, span=((n - 1) / of, n / of))
+    raw = [round(s0, 3), round(s1, 3)]
     off = intro_len(cfg)                           # 1.12: times as they are in the finished episode
-    s0, s1 = s0 + off, s1 + off
+    s0, s1 = (tighten.new_time(t, cuts or []) + off for t in (s0, s1))
     sh["_file"], sh["_length"], sh["_from"], sh["_to"] = name, total, s0, s1
     sh["_text"] = " ".join(w["w"] for w in clip_words).strip()
     (outdir / f"{name[:-4]}.txt").write_text(short_text(sh) + "\n")
     import trim                                    # 1.10: what the Trim shorts tab works from
-    trim.write_state(outdir, name, title=sh.get("title", ""), words=clip_words, length=total, frm=s0, to=s1)
+    trim.write_state(outdir, name, title=sh.get("title", ""), words=clip_words, length=total, frm=s0, to=s1, raw=raw)
     log(f"  ✓ {name} ({total:.0f}s)")
     return dest
 
@@ -1443,8 +1460,17 @@ def deliver(shorts: list[dict], sdir: Path, stem: str, cfg: dict) -> Path | None
 
 # ───────────────────────── 6. notes ─────────────────────────
 
+def short_notes(sh: dict) -> list[str]:
+    score = "your pick" if sh.get("own") else f"score {sh.get('score', '?')}/10"
+    return [f"### {sh['_file'][:-4]}",
+            f"- Length: {sh['_length']:.0f}s · from {mmss(sh['_from'])} to {mmss(sh['_to'])} in the episode · {score}",
+            f"- On-screen hook: {sh.get('hook', '')}", "", "Caption:", "", sh.get("caption", ""), ""]
+
+
 def write_notes(path: Path, stem: str, data: dict, shorts: list[dict], sents: list[dict],
-                offset: float = 0.0) -> None:
+                offset: float = 0.0, cuts: list | None = None, keep_shorts: str = "") -> None:
+    """sents are on the finished timeline; chapters are still in recording time, so `cuts` moves them (1.13).
+    keep_shorts: the notes' shorts section from before, for a run that didn't make the shorts."""
     ep = data.get("episode", {})
     L = [f"# {stem}", ""]
     if ep.get("titles"):
@@ -1454,16 +1480,15 @@ def write_notes(path: Path, stem: str, data: dict, shorts: list[dict], sents: li
     if ep.get("chapters"):
         L += ["## Chapters (paste into the YouTube description)"]
         chs = sorted(ep["chapters"], key=lambda c: c["start"])
-        L += [f"{mmss(c['start'] + offset if k else 0)} {c['title']}" for k, c in enumerate(chs)] + [""]
+        L += [f"{mmss(tighten.new_time(c['start'], cuts or []) + offset if k else 0)} {c['title']}" for k, c in enumerate(chs)] + [""]
     if ep.get("tags"):
         L += ["## Tags", ", ".join(ep["tags"]), ""]
     if shorts:
         L += ["## Shorts (best first)", ""]
         for sh in shorts:
-            L += [f"### {sh['_file'][:-4]}",
-                  f"- Length: {sh['_length']:.0f}s · from {mmss(sh['_from'])} to {mmss(sh['_to'])} in the episode"
-                  f" · score {sh.get('score', '?')}/10",
-                  f"- On-screen hook: {sh.get('hook', '')}", "", "Caption:", "", sh.get("caption", ""), ""]
+            L += short_notes(sh)
+    elif keep_shorts:
+        L += [keep_shorts.strip(), ""]
     L += ["## Transcript", "", *[f"[{mmss(x['s'] + offset)}] {x['text']}" for x in sents], ""]
     path.write_text("\n".join(L))
 
@@ -1536,6 +1561,7 @@ def main() -> None:
     ap.add_argument("--shorts-only", action="store_true")
     ap.add_argument("--replan", action="store_true", help="ask Claude for a fresh pick of shorts")
     ap.add_argument("--preview", type=float, help="only process the first N seconds (for testing)")
+    ap.add_argument("--tighten", action="store_true", help="make the full episode again with the cuts he ticked")
     ap.add_argument("--sound-test", action="store_true", help="make short clips in each audio profile to compare")
     ap.add_argument("--sound-lab", action="store_true", help="make the two tracks and recommendation for the Sound lab")
     ap.add_argument("--save-sound", metavar="JSON", help="make these slider settings your sound (Sound lab)")
@@ -1591,6 +1617,9 @@ def main() -> None:
         fonts_link.symlink_to(FONTS, target_is_directory=True)
 
     info = probe(src)
+    if args.tighten:                       # 1.13: only the full episode; the shorts stay as they are
+        args.episode_only = True
+        args.preview = args.preview or (float(library.meta(home).get("preview") or 0) or None if home else None)
     limit = args.preview
     duration = min(info["duration"], limit) if limit else info["duration"]
     if home:
@@ -1651,12 +1680,20 @@ def main() -> None:
     words = apply_corrections(words, data.get("corrections", []))
     import content
     pack = content.start(sentences(words), data, cfg, work, args.replan, ask_claude, log)   # beside steps 4 and 5
+    import review
+    check = review.start(sentences(words), words, data, cfg, work, args.replan, ask_claude, log)
+    cuts = tighten.merge(tighten.load(work).get("applied") or [], duration)    # 1.13: ums, pauses, lines he ticked
+    ewords, off = tighten.retime(words, cuts), intro_len(cfg)
+    old_notes = shown / f"{stem} - Show Notes.md"
+    m = re.search(r"^## Shorts \(best first\)\n.*?(?=^## Transcript)", old_notes.read_text(), re.S | re.M) \
+        if old_notes.is_file() and args.episode_only else None
+    keep_shorts = m.group(0) if m else ""
 
     made: list[Path] = []
     if not args.shorts_only:
         log("━━ Step 4/5 · Full episode")
         STATUS.step(4)
-        made += render_episode(src, info, clean, words, work, out, cfg, limit, stem)
+        made += render_episode(src, info, clean, ewords, work, out, cfg, limit, stem, cuts)
 
     done_shorts: list[dict] = []
     if not args.episode_only:
@@ -1673,9 +1710,12 @@ def main() -> None:
             shutil.rmtree(d, ignore_errors=True)
         picks = sorted(data.get("shorts", []), key=lambda x: -int(x.get("score", 0)))
         picks = [p for p in picks if float(p["start"]) < duration][: shorts_target(cfg, duration)]
+        import own
+        picks += (mine := [o for o in own.load(work, shown) if float(o["start"]) < duration])   # 1.13: ones he asked for
         for n, sh in enumerate(picks, 1):
-            if render_short(n, sh, words, src, info, clean, work, sdir, cfg, of=len(picks)):
+            if render_short(n, sh, words, src, info, clean, work, sdir, cfg, of=len(picks), cuts=cuts):
                 done_shorts.append(sh)
+        own.save(work, mine)
         made += [sdir]
 
     delivered = None
@@ -1694,7 +1734,13 @@ def main() -> None:
         except Exception as e:  # noqa: BLE001
             log(f"Couldn't copy the shorts to WorkDrive ({e}); they are in the Studio folder.")
     notes = out / f"{stem} - Show Notes.md"
-    write_notes(notes, stem, data, done_shorts, sentences(words), intro_len(cfg))
+    if args.episode_only and home:
+        import trim
+        try:
+            keep_shorts = trim.move_times(home, words, data, cfg, duration, info["duration"], cuts, off, keep_shorts)
+        except OSError as e:
+            log(f"Couldn't update the times in the shorts' transcripts ({e}).")
+    write_notes(notes, stem, data, done_shorts, sentences(ewords), off, cuts, keep_shorts)
     if delivered:
         notes.write_text(f"Shorts and transcripts copied to WorkDrive for review: {delivered}\n\n" + notes.read_text())
     for name, length in retrimmed.items():
@@ -1706,6 +1752,16 @@ def main() -> None:
         if pack.save(pack_file, stem):
             made.append(pack_file)
 
+    found = check.get() if check else None
+    if cfg.get("thumbnails", {}).get("make", True):
+        try:
+            import thumbs
+            log("Making 3 thumbnails…")
+            STATUS.progress(1.0, "Picking photos for the thumbnails")
+            made += thumbs.make(FFMPEG, src, duration, found, data, work, out, stem, APP, args.replan)
+        except Exception as e:  # noqa: BLE001  nice to have: never lose the episode over it
+            log(f"Couldn't make the thumbnails ({e}).")
+
     if home:
         STATUS.progress(1.0, "Saving to WorkDrive" if library.in_cloud(home) else "Saving")
         try:
@@ -1713,13 +1769,19 @@ def main() -> None:
         except OSError as e:
             raise SystemExit(f"Couldn't move the finished files into {home} ({e}). They are safe in {out}. "
                              "Press Try again.")
-        library.write_meta(home, finished=time.time(), shorts=len(done_shorts), workdrive=str(delivered or ""))
+        library.write_meta(home, finished=time.time(), workdrive=None if args.episode_only else str(delivered or ""),
+                           shorts=None if args.episode_only else len(done_shorts),
+                           intro=None if args.shorts_only else off,
+                           cuts=None if args.shorts_only else [list(c) for c in cuts])   # what this episode leaves out
         try:
             library.backup_settings(cfg, log)
         except Exception as e:  # noqa: BLE001
             log(f"Couldn't back up your settings ({e}).")
     log(f"Done in {(time.time() - t0) / 60:.1f} min. Everything is in:\n    {shown}")
     STATUS.set(state="done", finished=time.time(), progress=1.0, detail="", pack=pack_file in made,
+               flags=None if found is None else sum(
+                   not f.get("ok") and not any(s <= f["s"] + 0.05 and e >= f["e"] - 0.05 for s, e in cuts)
+                   for f in found["flags"]), tightened=len(cuts),
                shorts=len(done_shorts), workdrive=str(delivered or ""))
     for p in made:
         print(f"      • {p.name}")

@@ -31,6 +31,7 @@ import hashlib
 import html
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -45,7 +46,8 @@ WD_CACHE = LOGS / "workdrive.json"
 META = ".episode.json"                      # 1.9/1.10 episode info (hidden); still read
 DATA = "Studio data"                        # 1.11: visible, so WorkDrive surely syncs it
 META_FILE = "episode.json"
-DATA_FILES = ("transcript.json", "plan.json", "sound.json", "content.json")   # kept with the episode: a remake needs no redo
+DATA_FILES = ("transcript.json", "plan.json", "sound.json", "content.json",
+              "tighten.json", "review.json", "thumbs.json", "own.json")   # kept with the episode: a remake needs no redo
 MARKER = "_Green Effect Studio settings"
 MARKER_FILE = "studio.json"
 DEFAULT_FOLDER = "~/Movies/Green Effect Episodes"
@@ -1077,6 +1079,7 @@ PARTS = [  # key, label, how to find it
     ("srt", "Captions (SRT)"),
     ("notes", "Show Notes"),
     ("pack", "Content Pack"),
+    ("thumbs", "Thumbnails"),
     ("shorts", "Shorts"),
     ("test", "Sound test"),
     ("lab", "Sound lab"),
@@ -1111,6 +1114,8 @@ def part_paths(folder: Path, m: dict) -> dict[str, list[Path]]:
             k = "notes"
         elif n.endswith(" - Content Pack.html"):
             k = "pack"
+        elif re.search(r" - Thumbnail \d\.jpg$", n):
+            k = "thumbs"
         elif n == "Shorts" and p.is_dir():
             k = "shorts"
         elif n in ("Sound test", "Sound tests") and p.is_dir():

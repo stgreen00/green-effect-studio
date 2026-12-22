@@ -99,6 +99,14 @@
     "make": true
   },
   "recording_check": true,
+  "before_you_post": true,
+  "thumbnails": {
+    "make": true
+  },
+  "tighten": {
+    "pause_seconds": 1.2,
+    "keep_seconds": 0.5
+  },
   "deliver": {
     "copy_to_workdrive": true,
     "workdrive_folder": "",

@@ -41,6 +41,12 @@ Drop in a podcast recording and get back a finished episode, captions, podcast a
 - Since 1.11.1 a **copy** of your recording goes into the episode folder and your original stays where it was. Delete the original yourself once you've checked the episode (the Done card has **Show the original**).
 - Episodes from before 1.11 (on the Mac only) show **On this Mac**, with a **Delete them…** button. To keep one, Remake it: it moves to WorkDrive first.
 
+**Finish tab:** the last touches before you post (also a button on the Done card).
+- **Before you post:** lines worth a second look: promised rates or savings, client details, numbers that don't add up. For each one: hear it, mark it **Fine as it is**, or cut it from the episode. It's a second pair of eyes, not legal or compliance advice.
+- **Thumbnails:** 3 YouTube thumbnails to pick from. Change the words, the coloured word or the photo.
+- **Ums and long pauses:** press **Find ums and long pauses**, listen to any of them before and after, untick what you want to keep, then **Make the episode again**. Untick everything and press it again to put it all back. Your recording and your shorts aren't touched.
+- **Make your own short:** type what you want ("the part about renewals, about 30 seconds"), pick a match, and it's made in every size.
+
 **Trim shorts tab:** cut words out of a short, or make it start later or end sooner.
 - Click a word, then another, to select everything between them (or drag across). Press **Cut selected** or the Delete key.
 - Filler words like "um" are underlined. **Start at / End after** trim the ends.
@@ -65,11 +71,13 @@ The first time, macOS may ask to allow notifications or file access. Click **All
 | `Shorts/` | Vertical clips, about 1 per 3 minutes of episode (5–15), best first |
 | `Shorts/Portrait 4x5/`, `Shorts/Square 1x1/` | The same shorts, reframed for Instagram, Facebook and LinkedIn feeds |
 | `Content Pack.html` | A blog post, a newsletter blurb and an email about the episode, each with a **Copy** button |
+| `Thumbnail 1.jpg`, `2`, `3` | YouTube thumbnails (1280x720): pick one |
 | `Show Notes.md` | Titles, description, chapters, tags, a post caption for each short, and the transcript |
 
 ## Updates
 - **Updates install themselves.** Each time you drop a video, the app checks GitHub for a newer version, installs it and then runs your episode. When that happens you'll see a notification saying "Updated to version …".
 - **What stays untouched:** your settings (`config.json`), your Claude sign-in, your logs and your videos.
+- **1.13:** the Finish tab: a before-you-post check, 3 YouTube thumbnails, ums and long pauses out of the full episode, and shorts you ask for.
 - **1.12:** a recording check (warns you early about distorted, noisy or echoey sound), shorts in three sizes, a content pack, and an intro and outro with music on the full episode and the MP3.
 - **1.9:** the first video after this update moves your older `<video name> - Studio` folders (and their recordings) into Movies › Green Effect Episodes.
 - **1.11.1:** episodes keep the recording's real name, a Rename… button in the Episodes tab, your original recording stays where it was, and the Progress page's Earlier list has an × on each row and **Clear history**.
