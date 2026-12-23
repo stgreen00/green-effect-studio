@@ -580,6 +580,22 @@ def spawn_run(videos: list[str], extra: str = "") -> None:
 
 # ───────────────────────── web server ─────────────────────────
 
+def page(name: str) -> bytes:
+    """A page of the app, with the reminder in note.html (if there is one) above its header.
+    The note's first line says from which version it stays hidden. A bad note never breaks the page."""
+    html = (APP / name).read_bytes()
+    try:
+        note = (APP / "note.html").read_text(encoding="utf-8")
+        num = lambda v: [int(x) for x in v.strip().split(".")]
+        until = re.match(r"<!-- hide from version: ([\d.]+) -->", note)
+        if until and num((APP / "VERSION").read_text()) < num(until[1]):
+            top = b'<div class="wrap">'
+            html = html.replace(top, top + b"\n" + note.encode(), 1)
+    except (OSError, ValueError):
+        pass
+    return html
+
+
 LAST_POLL = 0.0
 LAST_HIT = time.time()
 
@@ -650,7 +666,7 @@ class Handler(BaseHTTPRequestHandler):
             ver = (APP / "VERSION").read_text().strip() if (APP / "VERSION").exists() else ""
             return self.send_json({"runs": runs(), "now": time.time(), "version": ver})
         if path in ("/lab", "/lab.html"):
-            return self.send(200, (APP / "lab.html").read_bytes(), "text/html; charset=utf-8")
+            return self.send(200, page("lab.html"), "text/html; charset=utf-8")
         if path in ("/api/lab", "/api/labai"):
             q = dict(kv.partition("=")[::2] for kv in (self.path.split("?", 1) + [""])[1].split("&") if kv)
             info, code = lab_info(os.path.basename(q.get("id", "")), path == "/api/labai")
@@ -662,19 +678,19 @@ class Handler(BaseHTTPRequestHandler):
             if kind in ("original.wav", "voice.wav", "ai.wav") and f.is_file():
                 return self.send(200, f.read_bytes(), "audio/wav")
         if path in ("/episodes", "/episodes.html"):
-            return self.send(200, (APP / "episodes.html").read_bytes(), "text/html; charset=utf-8")
+            return self.send(200, page("episodes.html"), "text/html; charset=utf-8")
         if path == "/api/library":
             LAST_POLL = time.time()
             return self.send_json(library_data())
         if path in ("/trim", "/trim.html"):
-            return self.send(200, (APP / "trim.html").read_bytes(), "text/html; charset=utf-8")
+            return self.send(200, page("trim.html"), "text/html; charset=utf-8")
         if path == "/api/shorts":
             LAST_POLL = time.time()
             q = dict(kv.partition("=")[::2] for kv in (self.path.split("?", 1) + [""])[1].split("&") if kv)
             info, code = shorts_data(re.sub(r"[^0-9a-f]", "", q.get("id", "")))
             return self.send_json(info, code)
         if path in ("/finish", "/finish.html"):
-            return self.send(200, (APP / "finish.html").read_bytes(), "text/html; charset=utf-8")
+            return self.send(200, page("finish.html"), "text/html; charset=utf-8")
         if path == "/api/finish":
             LAST_POLL = time.time()
             q = dict(kv.partition("=")[::2] for kv in (self.path.split("?", 1) + [""])[1].split("&") if kv)
@@ -705,7 +721,7 @@ class Handler(BaseHTTPRequestHandler):
             if f:
                 return self.send_file(f, "video/mp4")
         if path in ("/", "/index.html"):
-            return self.send(200, (APP / "progress.html").read_bytes(), "text/html; charset=utf-8")
+            return self.send(200, page("progress.html"), "text/html; charset=utf-8")
         if path == "/logo.png":
             return self.send(200, (APP / "assets" / "logo.png").read_bytes(), "image/png")
         if path.startswith("/fonts/"):

@@ -30,6 +30,7 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 | `run.sh` | Run by the desktop app in the background: queue the videos, open the progress window, auto-update, then process each video, with notifications and an error dialog. |
 | `progress.py` / `progress.html` | Progress window (1.5.0): stdlib web server on 127.0.0.1:8765 (next free port up to 8775, saved in `logs/status/server.port`). `studio.py` writes `logs/status/<id>.json` (`Status` class, `GES_STATUS`); the page polls `/api/runs`. Buttons: open folder/log, Try again. Stops itself after 45 idle minutes. |
 | `lab.html` | Sound lab tab (1.7.0): live sliders over two tracks of one minute, saves his sound. See 1.7.0. AI toggle + third track since 1.8.0. |
+| `note.html` | A reminder at the top of every tab (1.13.1). `page()` in `progress.py` adds it while `VERSION` is lower than the one in its first line. No file, no note. |
 | `library.py` | Episode library (1.9.0): one folder per episode, registry, one-time move of 1.8 folders, Trash. Since 1.11: WorkDrive home (marker search), scratch folders, publish, settings backup/restore. Since 1.11.1: real_path, copies the recording in (original kept). Stdlib only. See 1.9.0, 1.11.0, 1.11.1. |
 | `episodes.html` | Episodes tab (1.9.0): year/month groups, keep, multi-select, Clean up, Delete, Remake. |
 | `trim.py` / `trim.html` | Trim shorts tab (1.10.0): cut words out of a finished short. See 1.10.0. |
@@ -182,6 +183,10 @@ The owner is not a developer. He doesn't use Terminal and prefers short, point-f
 - **Own shorts** get the next number, "your pick" in the notes, and come back after Claude's picks in a remake unless he deleted the file.
 - Any failure in the check or the thumbnails is only logged: the episode always finishes.
 - Tested here: 60 cuts at 29.97 fps and variable frame rate (sound and picture within a frame or so, no drift), a full run, tighten, put back, own short, remake, rename, Claude failing, bad requests, Playwright at 1100 and 390 px. Untested on a real Mac: `listen()` with mlx-whisper, the Pillow install, videotoolbox with cuts, the clips in Safari.
+
+## 1.13.1 (23 Dec 2026): reminder note
+- He asked for a note at the top of the app: 1.14 is waiting for his test (one episode through 1.12/1.13 on his Mac), with a link to the chat. It hides itself from 1.14.0 on. Delete or rewrite `note.html` when it's no longer needed.
+- **Show progress** runs `run.sh`, so it runs the updater too: he gets an update without dropping a video.
 
 ## Testing (Linux container)
 - Use `faster-whisper` and `opencv-python-headless` from pip, and the system ffmpeg. libass and arnndn are required.
